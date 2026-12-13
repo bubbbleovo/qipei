@@ -249,7 +249,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v35</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v36</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -640,8 +640,22 @@ function markAutoDirty() {
 }
 function nextId() { return db.seq++; }
 function today() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-function money(n) { return "¥" + (Number(n) || 0).toFixed(2); }
+/* 金额显示：默认两位；数值精确到厘（小数点第三位，如 12.345）时显示三位。
+   均价这类除不尽的数（如 580/7=82.8571…）仍显示两位，保持原有习惯。 */
+function money(n) {
+  const v = Number(n) || 0;
+  const exact3 = Math.abs(v * 1000 - Math.round(v * 1000)) < 0.0001; // 乘1000后基本是整数 → 精确到厘
+  const has3 = exact3 && Math.abs(v * 100 - Math.round(v * 100)) > 0.0001; // 第三位确实非零
+  return "¥" + (has3 ? v.toFixed(3) : v.toFixed(2));
+}
 function qtyText(n) { return String(Math.round((Number(n) || 0) * 100) / 100); }
+/* 导出用金额文本：精确到厘显示三位，否则两位（与 money 一致，但不带 ¥） */
+function amtText(n) {
+  const v = Number(n) || 0;
+  const exact3 = Math.abs(v * 1000 - Math.round(v * 1000)) < 0.0001;
+  const has3 = exact3 && Math.abs(v * 100 - Math.round(v * 100)) > 0.0001;
+  return has3 ? v.toFixed(3) : v.toFixed(2);
+}
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 /* 底部轻提示（不用 alert 弹窗，点一下保存更顺） */
@@ -727,7 +741,7 @@ function salePaid(s) {
   if (s.paid === undefined || s.paid === null || s.paid === "") return t; // 旧数据：视为已收全款
   return Math.max(0, Math.min(Number(s.paid) || 0, t));
 }
-function saleDebt(s) { return Math.round((saleTotal(s) - salePaid(s)) * 100) / 100; }
+function saleDebt(s) { return Math.round((saleTotal(s) - salePaid(s)) * 1000) / 1000; }
 function paidOf(r) { return (r.sales || []).reduce((a, s) => a + salePaid(s), 0); }
 function debtOf(r) { return (r.sales || []).reduce((a, s) => a + saleDebt(s), 0); }
 function totalDebt() { return db.records.reduce((a, r) => a + debtOf(r), 0); }
@@ -736,7 +750,7 @@ function debtByCustomer() {
   const m = {};
   db.records.forEach(r => (r.sales || []).forEach(s => {
     const d = saleDebt(s);
-    if (d > 0.005) { const n = custKey(s); m[n] = (m[n] || 0) + d; }
+    if (d > 0.0005) { const n = custKey(s); m[n] = (m[n] || 0) + d; }
   }));
   return m;
 }
@@ -745,7 +759,7 @@ function debtsOf(name) {
   db.records.forEach(r => (r.sales || []).forEach(s => {
     if (custKey(s) !== name) return;
     const d = saleDebt(s);
-    if (d > 0.005) out.push({ r: r, s: s, debt: d });
+    if (d > 0.0005) out.push({ r: r, s: s, debt: d });
   }));
   return out.sort((a, b) => String(a.s.date).localeCompare(String(b.s.date)));
 }
@@ -905,11 +919,11 @@ function allSaleRows() {
       customer: custKey(s),
       product: r.product || "",
       qty: qty, price: price,
-      total: Math.round(qty * price * 100) / 100,
+      total: Math.round(qty * price * 1000) / 1000,
       paid: salePaid(s),
       debt: saleDebt(s),
-      costAmt: Math.round(qty * cost * 100) / 100,
-      profit: Math.round((qty * price - qty * cost) * 100) / 100
+      costAmt: Math.round(qty * cost * 1000) / 1000,
+      profit: Math.round((qty * price - qty * cost) * 1000) / 1000
     });
   }));
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.sid - a.sid));
@@ -932,7 +946,7 @@ function filteredSales() {
     if (f.to && String(x.date) > f.to) return false;
     if (f.customer && x.customer !== f.customer) return false;
     if (f.product && x.product !== f.product) return false;
-    if (f.debtOnly && x.debt <= 0.005) return false;
+    if (f.debtOnly && x.debt <= 0.0005) return false;
     if (f.kw) {
       const hay = (x.customer + " " + x.product + " " + x.order).toLowerCase();
       if (!hay.includes(f.kw)) return false;
@@ -1023,7 +1037,7 @@ function renderSales() {
       <span>个数 <b>${qtyText(s.qty)}</b></span>
       <span>销售额 <b>${money(s.total)}</b></span>
       <span>已收 <b style="color:#16a34a">${money(s.paid)}</b></span>
-      <span>欠款 <b style="color:${s.debt > 0.005 ? "#dc2626" : "#1e3a5f"}">${money(s.debt)}</b></span>
+      <span>欠款 <b style="color:${s.debt > 0.0005 ? "#dc2626" : "#1e3a5f"}">${money(s.debt)}</b></span>
       <span class="profit">毛利 ${money(s.profit)}（${rateText(s.profit, s.total)}）</span>
     </div>`;
   }
@@ -1044,7 +1058,7 @@ function renderSales() {
         { l: "单价", v: money(x.price), cls: "num" },
         { l: "金额", v: money(x.total), cls: "num" },
         { l: "已收", v: money(x.paid), cls: "num paid-num" },
-        { l: "欠款", v: x.debt > 0.005 ? money(x.debt) : "—", cls: "num " + (x.debt > 0.005 ? "debt-num" : "muted") }
+        { l: "欠款", v: x.debt > 0.0005 ? money(x.debt) : "—", cls: "num " + (x.debt > 0.0005 ? "debt-num" : "muted") }
       ],
       acts: `<a class="mini-link" onclick="openEditSaleModal(${x.rid},${x.sid})">改</a>` +
         (x.order
@@ -1070,7 +1084,7 @@ function renderSales() {
         { l: "个数", v: qtyText(g.qty), cls: "num" },
         { l: "销售额", v: money(g.total), cls: "num" },
         { l: "已收", v: money(g.paid), cls: "num paid-num" },
-        { l: "欠款", v: g.debt > 0.005 ? money(g.debt) : "—", cls: "num " + (g.debt > 0.005 ? "debt-num" : "muted") },
+        { l: "欠款", v: g.debt > 0.0005 ? money(g.debt) : "—", cls: "num " + (g.debt > 0.0005 ? "debt-num" : "muted") },
         { l: "最近一次", v: esc(g.last || "—"), cls: "num" }
       ],
       acts: `<a class="mini-link" data-cust="${esc(g.name)}" onclick="viewCustomerFlow(this.dataset.cust)">看流水</a>` +
@@ -1164,7 +1178,7 @@ function salesCsvRows() {
     });
     const rows = [["客户", "笔数", "个数", "销售额", "已收", "欠款", "最近一次"]];
     Object.values(map).sort((a, b) => b.total - a.total).forEach(g =>
-      rows.push([g.name, g.n, qtyText(g.qty), g.total.toFixed(2), g.paid.toFixed(2), g.debt.toFixed(2), g.last]));
+      rows.push([g.name, g.n, qtyText(g.qty), amtText(g.total), amtText(g.paid), amtText(g.debt), g.last]));
     return rows;
   }
   if (salesView === "prod") {
@@ -1175,8 +1189,8 @@ function salesCsvRows() {
     });
     const rows = [["商品", "卖出个数", "均价", "销售额", "成本", "毛利", "毛利率", "剩余库存"]];
     Object.values(map).sort((a, b) => b.profit - a.profit).forEach(g =>
-      rows.push([g.name, qtyText(g.qty), (g.qty ? g.total / g.qty : 0).toFixed(2), g.total.toFixed(2), g.cost.toFixed(2),
-        g.profit.toFixed(2), rateText(g.profit, g.total), qtyText(db.records.filter(r => r.product === g.name).reduce((a, r) => a + stockOf(r), 0))]));
+      rows.push([g.name, qtyText(g.qty), amtText(g.qty ? g.total / g.qty : 0), amtText(g.total), amtText(g.cost),
+        amtText(g.profit), rateText(g.profit, g.total), qtyText(db.records.filter(r => r.product === g.name).reduce((a, r) => a + stockOf(r), 0))]));
     return rows;
   }
   const map = {};
@@ -1187,7 +1201,7 @@ function salesCsvRows() {
   });
   const rows = [["月份", "笔数", "个数", "销售额", "成本", "毛利", "毛利率"]];
   Object.values(map).sort((a, b) => String(b.m).localeCompare(String(a.m))).forEach(g =>
-    rows.push([g.m, g.n, qtyText(g.qty), g.total.toFixed(2), g.cost.toFixed(2), g.profit.toFixed(2), rateText(g.profit, g.total)]));
+    rows.push([g.m, g.n, qtyText(g.qty), amtText(g.total), amtText(g.cost), amtText(g.profit), rateText(g.profit, g.total)]));
   return rows;
 }
 
@@ -1249,7 +1263,7 @@ function salesCell(r) {
   if (!list.length) return '<span class="muted">未售出</span>';
   return list.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).map(s => {
     const d = saleDebt(s);
-    const tag = d > 0.005 ? `<span class="debt-tag">欠 ${money(d)}</span>` : "";
+    const tag = d > 0.0005 ? `<span class="debt-tag">欠 ${money(d)}</span>` : "";
     const link = s.order
       ? `<a class="mini-link" data-order="${esc(s.order)}" onclick="printOrderSlip(this.dataset.order)">整单</a><span class="order-tag">${esc(String(s.order).slice(-3))}</span>`
       : `<a class="mini-link" onclick="printSlip(${r.id},${s.id})">送货单</a>`;
@@ -1278,7 +1292,7 @@ function renderRecords() {
     <span>卖出 <b>${qtyText(soldQty)}</b> 个 / ${money(soldAmt)}</span>
     <span>在库 <b>${qtyText(stockQty)}</b> 个</span>
     <span>毛利 <span class="profit">${money(profit)}</span></span>
-    ${debt > 0.005 ? `<span>未收 <b class="debt-num">${money(debt)}</b></span>` : ""}
+    ${debt > 0.0005 ? `<span>未收 <b class="debt-num">${money(debt)}</b></span>` : ""}
   </div>`;
 
   document.getElementById("recordsTable").innerHTML = list.length ? `
@@ -1498,8 +1512,8 @@ function csMonthLabel(m) {
 function csItemHtml(x) {
   const s = x.s, r = x.r;
   const money2 = [];
-  if (x.debt > 0.005) money2.push(`<span class="debt-num">欠 ${money(x.debt)}</span>`);
-  if (x.paid > 0.005) money2.push(`<span class="paid-num">已收 ${money(x.paid)}</span>`);
+  if (x.debt > 0.0005) money2.push(`<span class="debt-num">欠 ${money(x.debt)}</span>`);
+  if (x.paid > 0.0005) money2.push(`<span class="paid-num">已收 ${money(x.paid)}</span>`);
   if (!money2.length) money2.push(`<span class="muted">未收款</span>`);
   const orderInfo = s.order
     ? `<span class="sm">单号 ${esc(s.order)}</span>`
@@ -1536,7 +1550,7 @@ function renderCustSales() {
   if (sel) {
     const extra = (csCtx.name && names.indexOf(csCtx.name) < 0) ? [csCtx.name] : [];
     sel.innerHTML = (names.length || extra.length)
-      ? names.concat(extra).map(n => `<option value="${esc(n)}">${esc(n)}${(debts[n] || 0) > 0.005 ? "（欠 " + money(debts[n]) + "）" : ""}</option>`).join("")
+      ? names.concat(extra).map(n => `<option value="${esc(n)}">${esc(n)}${(debts[n] || 0) > 0.0005 ? "（欠 " + money(debts[n]) + "）" : ""}</option>`).join("")
       : `<option value="">暂无客户</option>`;
   }
 
@@ -1572,19 +1586,19 @@ function renderCustSales() {
     rows = rows.filter(x => String(x.s.date || "") >= from);
     filtered = true;
   }
-  if (onlyDebt) { rows = rows.filter(x => x.debt > 0.005); filtered = true; }
+  if (onlyDebt) { rows = rows.filter(x => x.debt > 0.0005); filtered = true; }
 
   const qty = rows.reduce((a, x) => a + (Number(x.s.qty) || 0), 0);
   const amt = rows.reduce((a, x) => a + x.amount, 0);
   const paid = rows.reduce((a, x) => a + x.paid, 0);
-  const debt = Math.round((amt - paid) * 100) / 100;
+  const debt = Math.round((amt - paid) * 1000) / 1000;
   const profit = rows.reduce((a, x) => a + (Number(x.s.qty) || 0) * ((Number(x.s.price) || 0) - (Number(x.r.cost) || 0)), 0);
   const sumEl = document.getElementById("custSalesSum");
   if (sumEl) sumEl.innerHTML = `<div class="sum-bar">
     <span>${filtered ? "筛选出" : "共"} <b>${rows.length}</b> 笔 / <b>${qtyText(qty)}</b> 个</span>
     <span>销售额 <b>${money(amt)}</b></span>
     <span>已收 <b class="paid-num">${money(paid)}</b></span>
-    <span>未收欠款 <b class="${debt > 0.005 ? "debt-num" : ""}">${money(debt)}</b></span>
+    <span>未收欠款 <b class="${debt > 0.0005 ? "debt-num" : ""}">${money(debt)}</b></span>
     <span>毛利 <b class="${profit >= 0 ? "profit" : "debt-num"}">${money(profit)}</b></span>
   </div>`;
 
@@ -1601,7 +1615,7 @@ function renderCustSales() {
     const bAmt = bucket.reduce((a, x) => a + x.amount, 0);
     const bDebt = bucket.reduce((a, x) => a + x.debt, 0);
     html += `<div class="cs-month"><span>${esc(csMonthLabel(curMonth))}</span>
-      <span class="sm">${bucket.length} 笔 · ${money(bAmt)}${bDebt > 0.005 ? ` · 欠 ${money(bDebt)}` : ""}</span></div>`;
+      <span class="sm">${bucket.length} 笔 · ${money(bAmt)}${bDebt > 0.0005 ? ` · 欠 ${money(bDebt)}` : ""}</span></div>`;
     bucket.forEach(x => { html += csItemHtml(x); });
     bucket = [];
   };
@@ -1627,18 +1641,18 @@ function renderCustomers() {
   let rows = customerStats();
   rows.forEach(o => { o.debt = debts[o.name] || 0; });
   if (kw) rows = rows.filter(o => (o.name + ((info[o.name] && info[o.name].phone) || "")).toLowerCase().includes(kw));
-  if (onlyDebt) rows = rows.filter(o => o.debt > 0.005);
+  if (onlyDebt) rows = rows.filter(o => o.debt > 0.0005);
   rows.sort((a, b) => b.debt - a.debt || b.amt - a.amt);
   const pg = paginate(rows, "cust", kw + "|" + onlyDebt + "|" + rows.length);
 
   const tAmt = rows.reduce((s, o) => s + o.amt, 0);
   const tDebt = rows.reduce((s, o) => s + o.debt, 0);
-  const debtCount = rows.filter(o => o.debt > 0.005).length;
+  const debtCount = rows.filter(o => o.debt > 0.0005).length;
   const sumEl = document.getElementById("custSum");
   if (sumEl) sumEl.innerHTML = `<div class="sum-bar">
     <span>客户 <b>${rows.length}</b> 位</span>
     <span>累计销售 <b>${money(tAmt)}</b></span>
-    <span>未收欠款 <b class="${tDebt > 0.005 ? "debt-num" : ""}">${money(tDebt)}</b></span>
+    <span>未收欠款 <b class="${tDebt > 0.0005 ? "debt-num" : ""}">${money(tDebt)}</b></span>
     ${debtCount ? `<span>其中 <b>${debtCount}</b> 位客户有欠款</span>` : ""}
   </div>`;
 
@@ -1653,12 +1667,12 @@ function renderCustomers() {
         <td class="num">${o.count}</td>
         <td class="num">${qtyText(o.qty)}</td>
         <td class="num"><b>${money(o.amt)}</b></td>
-        <td class="num">${o.debt > 0.005 ? `<span class="debt-num">${money(o.debt)}</span>` : '<span class="muted">0</span>'}</td>
+        <td class="num">${o.debt > 0.0005 ? `<span class="debt-num">${money(o.debt)}</span>` : '<span class="muted">0</span>'}</td>
         <td>${o.last ? esc(o.last) : "-"}</td>
         <td>${esc(c.note || "-")}</td>
         <td><div class="row-actions">
           <button class="btn btn-${on ? "primary" : "outline"} btn-sm" data-customer="${esc(o.name)}" onclick="openCustSales(this.dataset.customer)">销货记录</button>
-          ${o.debt > 0.005 ? `<button class="btn btn-success btn-sm" data-customer="${esc(o.name)}" onclick="openReceiptModal(this.dataset.customer)">收款</button>` : ""}
+          ${o.debt > 0.0005 ? `<button class="btn btn-success btn-sm" data-customer="${esc(o.name)}" onclick="openReceiptModal(this.dataset.customer)">收款</button>` : ""}
           <button class="btn btn-outline btn-sm" data-customer="${esc(o.name)}" onclick="printStatement(this.dataset.customer)">对账单</button>
           <button class="btn btn-outline btn-sm" data-customer="${esc(o.name)}" onclick="openCustomerModal(${c.id || "null"}, this.dataset.customer)">改</button>
           ${c.id ? `<button class="btn btn-danger btn-sm" onclick="delCustomer(${c.id})">删</button>` : ""}
@@ -1687,7 +1701,7 @@ function renderDash() {
     ["累计销售", qtyText(soldQty) + " 个 / " + money(soldAmt), "green"],
     ["累计毛利", money(profit), profit >= 0 ? "green" : "red"],
     ["已收货款", money(paid), "green"],
-    ["未收欠款", money(debt), debt > 0.005 ? "red" : ""],
+    ["未收欠款", money(debt), debt > 0.0005 ? "red" : ""],
     ["在库库存", qtyText(stockQty) + " 个", ""],
     ["库存成本", money(stockValue), ""],
     ["毛利率", soldAmt > 0 ? ((profit / soldAmt) * 100).toFixed(1) + "%" : "-", ""]
@@ -1769,7 +1783,7 @@ function renderMonthly() {
           <td class="num">${money(d.cost)}</td>
           <td class="num" style="color:${d.profit >= 0 ? "#16a34a" : "#dc2626"};font-weight:600">${money(d.profit)}</td>
           <td class="num"><span class="paid-num">${money(d.paid)}</span></td>
-          <td class="num">${d.debt > 0.005 ? `<span class="debt-num">${money(d.debt)}</span>` : '<span class="muted">0</span>'}</td>
+          <td class="num">${d.debt > 0.0005 ? `<span class="debt-num">${money(d.debt)}</span>` : '<span class="muted">0</span>'}</td>
         </tr>`;
       }).join("");
       return `<tr>
@@ -1781,7 +1795,7 @@ function renderMonthly() {
         <td class="num" style="color:${o.profit >= 0 ? "#16a34a" : "#dc2626"};font-weight:700">${money(o.profit)}</td>
         <td class="num">${rate === null ? "-" : rate.toFixed(1) + "%"}</td>
         <td class="num"><span class="paid-num">${money(o.paid)}</span></td>
-        <td class="num">${o.debt > 0.005 ? `<span class="debt-num">${money(o.debt)}</span>` : '<span class="muted">0</span>'}</td>
+        <td class="num">${o.debt > 0.0005 ? `<span class="debt-num">${money(o.debt)}</span>` : '<span class="muted">0</span>'}</td>
         <td class="num muted">${money(o.inAmt)}</td>
         <td><div class="bar-wrap"><div class="bar" style="width:${Math.max(2, pct)}%;${o.profit < 0 ? "background:#dc2626" : ""}"></div></div></td>
       </tr>
@@ -1803,7 +1817,7 @@ function renderMonthly() {
                 <td class="num">${money(o.cost)}</td>
                 <td class="num" style="color:${o.profit >= 0 ? "#16a34a" : "#dc2626"}">${money(o.profit)}</td>
                 <td class="num">${money(o.paid)}</td>
-                <td class="num">${o.debt > 0.005 ? money(o.debt) : "0"}</td>
+                <td class="num">${o.debt > 0.0005 ? money(o.debt) : "0"}</td>
               </tr></tfoot>
             </table>` : '<div class="empty-tip" style="padding:12px 0">这个月还没有卖出记录（只有进货）</div>'}
           </div>
@@ -1817,7 +1831,7 @@ function renderMonthly() {
       <td class="num" style="color:${t.profit >= 0 ? "#16a34a" : "#dc2626"}">${money(t.profit)}</td>
       <td class="num">${t.amt > 0 ? (t.profit / t.amt * 100).toFixed(1) + "%" : "-"}</td>
       <td class="num">${money(t.paid)}</td>
-      <td class="num">${t.debt > 0.005 ? money(t.debt) : "0"}</td>
+      <td class="num">${t.debt > 0.0005 ? money(t.debt) : "0"}</td>
       <td class="num muted">${money(t.inAmt)}</td>
       <td></td>
     </tr></tfoot>`
@@ -2213,7 +2227,7 @@ function openRecordModal(id) {
     </div>
     <div class="form-grid">
       <div class="form-row"><label>进货数量 *</label><input type="number" id="r-qty" min="0" step="1" inputmode="numeric" value="${r.qty != null && r.qty !== "" ? r.qty : ""}" placeholder="填个数"></div>
-      <div class="form-row"><label>进货单价（¥/个）</label><input type="number" id="r-cost" min="0" step="0.01" inputmode="decimal" value="${hasCost ? r.cost : ""}" placeholder="0.00"></div>
+      <div class="form-row"><label>进货单价（¥/个）</label><input type="number" id="r-cost" min="0" step="0.001" inputmode="decimal" value="${hasCost ? r.cost : ""}" placeholder="0.000"></div>
     </div>
     <div class="form-row"><label>进货商家（从哪里进的）</label>
       <input id="r-supplier" list="dl-supplier" value="${esc(r.supplier || "")}" placeholder="商家名称">
@@ -2272,7 +2286,7 @@ function buyRowHtml() {
   return `<div class="buy-row">
     <div><input class="bp" list="dl-bproduct" placeholder="商品名称"><span class="lpk"></span></div>
     <input type="number" class="bq" min="0" step="1" inputmode="numeric">
-    <input type="number" class="bc" min="0" step="0.01" inputmode="decimal">
+    <input type="number" class="bc" min="0" step="0.001" inputmode="decimal">
     <button type="button" class="del" title="删掉这一行" onclick="delBuyRow(this)">✕</button>
   </div>`;
 }
@@ -2517,8 +2531,8 @@ function openSellModal(id) {
           <td class="num">${qtyText(s.qty)}</td>
           <td class="num">${money(s.price)}</td>
           <td>${esc(s.customer || "未填")}</td>
-          <td class="num">${d > 0.005 ? money(salePaid(s)) : `<span class="paid-num">${money(salePaid(s))}</span>`}</td>
-          <td class="num">${d > 0.005 ? `<span class="debt-num">${money(d)}</span>` : '<span class="muted">0</span>'}</td>
+          <td class="num">${d > 0.0005 ? money(salePaid(s)) : `<span class="paid-num">${money(salePaid(s))}</span>`}</td>
+          <td class="num">${d > 0.0005 ? `<span class="debt-num">${money(d)}</span>` : '<span class="muted">0</span>'}</td>
           <td><div class="row-actions">
             ${s.order
               ? `<button class="btn btn-outline btn-sm" data-order="${esc(s.order)}" onclick="printOrderSlip(this.dataset.order)">整单</button>`
@@ -2531,7 +2545,7 @@ function openSellModal(id) {
     <div style="margin-top:14px"></div>
     <div class="form-grid">
       <div class="form-row"><label>这次卖出数量 *</label><input type="number" id="s-qty" min="1" step="1" value="${stock > 0 ? stock : 1}"></div>
-      <div class="form-row"><label>卖出单价（¥/个）*</label><input type="number" id="s-price" min="0" step="0.01" value="${lp || (last ? last.price : "")}" placeholder="0.00"></div>
+      <div class="form-row"><label>卖出单价（¥/个）*</label><input type="number" id="s-price" min="0" step="0.001" value="${lp || (last ? last.price : "")}" placeholder="0.000"></div>
     </div>
     ${lp > 0 ? `<div class="hint" style="margin:-6px 0 10px">上次这个商品卖 ${money(lp)}/个，已自动填好，要改直接改数字。</div>` : ""}
     <div class="form-row"><label>卖给谁（客户）*</label>
@@ -2542,7 +2556,7 @@ function openSellModal(id) {
     <div class="form-row">
       <label>本次实收金额（¥）— 没收全就填实际收到的</label>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="number" id="s-paid" min="0" step="0.01" placeholder="0.00" style="flex:1">
+        <input type="number" id="s-paid" min="0" step="0.001" placeholder="0.00" style="flex:1">
         <button type="button" class="btn btn-outline btn-sm" onclick="fillPaid('full')">全款</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="fillPaid('zero')">先欠着</button>
       </div>
@@ -2580,14 +2594,14 @@ function syncSellPaid(force) {
   if (!el) return;
   if (!force && sellCtx.paidTouched) return;
   const total = numv("s-qty") * numv("s-price");
-  el.value = total > 0 ? String(Math.round(total * 100) / 100) : "";
+  el.value = total > 0 ? String(Math.round(total * 1000) / 1000) : "";
 }
 
 function fillPaid(mode) {
   const el = document.getElementById("s-paid");
   if (!el) return;
   const total = numv("s-qty") * numv("s-price");
-  el.value = mode === "zero" ? "0" : (total > 0 ? String(Math.round(total * 100) / 100) : "");
+  el.value = mode === "zero" ? "0" : (total > 0 ? String(Math.round(total * 1000) / 1000) : "");
   sellCtx.paidTouched = (mode === "zero");
   updateSellHint();
 }
@@ -2600,11 +2614,11 @@ function updateSellHint() {
   const paidEl = document.getElementById("s-paid");
   const raw = paidEl ? String(paidEl.value).trim() : "";
   const paid = raw === "" ? total : Math.max(0, Math.min(numv("s-paid"), total));
-  const debt = Math.max(0, Math.round((total - paid) * 100) / 100);
+  const debt = Math.max(0, Math.round((total - paid) * 1000) / 1000);
   if (q > 0) {
     const profit = q * (p - cost);
     el.innerHTML = `本笔：应收 <b>${money(total)}</b>，成本 <b>${money(q * cost)}</b>，毛利 <b style="color:${profit >= 0 ? "#16a34a" : "#dc2626"}">${money(profit)}</b><br>`
-      + (debt > 0.005
+      + (debt > 0.0005
         ? `实收 <b class="paid-num">${money(paid)}</b>，<b class="debt-num">还欠 ${money(debt)}</b>（之后可在「客户记录」里点「收款」登记还款）`
         : `实收 <b class="paid-num">${money(paid)}</b> · 已结清 ✓`);
   } else el.textContent = "填好数量和售价，这里自动算本笔毛利";
@@ -2620,7 +2634,7 @@ function openEditSaleModal(recordId, saleId) {
   const maxQty = Math.max(0, (Number(r.qty) || 0) - others);
   const ordSales = s.order ? orderSales(s.order) : [];
   // 原来就是全款的，改数量/售价时实收自动跟着变；原来就有欠款的，保留用户填的实收
-  const paidTouched = Math.abs(salePaid(s) - (Number(s.qty) || 0) * (Number(s.price) || 0)) > 0.005;
+  const paidTouched = Math.abs(salePaid(s) - (Number(s.qty) || 0) * (Number(s.price) || 0)) > 0.0005;
   sellCtx = { cost: Number(r.cost) || 0, maxQty: maxQty, paidTouched: paidTouched };
   const custOpts = customersInUse().map(c => `<option value="${esc(c)}">`).join("");
 
@@ -2632,7 +2646,7 @@ function openEditSaleModal(recordId, saleId) {
     ${ordSales.length > 1 ? `<div class="hint" style="background:#fffbeb;border-color:#fde68a;color:#92400e;margin-top:8px">这笔属于整单 <b>${esc(s.order)}</b>（共 ${ordSales.length} 笔）：改客户/日期会同步到整单其他几笔，数量、售价只改这一笔。</div>` : ""}
     <div class="form-grid" style="margin-top:12px">
       <div class="form-row"><label>卖出数量 *</label><input type="number" id="e-qty" min="1" step="1" value="${Number(s.qty) || 0}"></div>
-      <div class="form-row"><label>卖出单价（¥/个）*</label><input type="number" id="e-price" min="0" step="0.01" value="${Number(s.price) || 0}"></div>
+      <div class="form-row"><label>卖出单价（¥/个）*</label><input type="number" id="e-price" min="0" step="0.001" value="${Number(s.price) || 0}"></div>
     </div>
     <div class="form-row"><label>卖给谁（客户）*</label>
       <input id="e-customer" list="dl-cust-e" value="${esc(s.customer || "")}" placeholder="客户名称">
@@ -2642,7 +2656,7 @@ function openEditSaleModal(recordId, saleId) {
     <div class="form-row">
       <label>实收金额（¥）— 这笔实际收到的钱</label>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="number" id="e-paid" min="0" step="0.01" value="${Math.round(salePaid(s) * 100) / 100}" style="flex:1">
+        <input type="number" id="e-paid" min="0" step="0.001" value="${Math.round(salePaid(s) * 1000) / 1000}" style="flex:1">
         <button type="button" class="btn btn-outline btn-sm" onclick="fillEditPaid('full')">全款</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="fillEditPaid('zero')">先欠着</button>
       </div>
@@ -2674,7 +2688,7 @@ function openEditSaleModal(recordId, saleId) {
       if (!sellCtx.paidTouched) {
         const el2 = document.getElementById("e-paid");
         const t = numv("e-qty") * numv("e-price");
-        if (el2) el2.value = t > 0 ? String(Math.round(t * 100) / 100) : "";
+        if (el2) el2.value = t > 0 ? String(Math.round(t * 1000) / 1000) : "";
       }
       updateEditHint();
     });
@@ -2694,13 +2708,13 @@ function updateEditHint() {
   const q = numv("e-qty"), p = numv("e-price");
   const total = q * p;
   const paid = Math.max(0, Math.min(numv("e-paid"), total));
-  const debt = Math.round((total - paid) * 100) / 100;
+  const debt = Math.round((total - paid) * 1000) / 1000;
   if (!(q > 0)) { el.textContent = "填好数量和售价，这里自动算这一笔的毛利"; return; }
   const profit = q * (p - cost);
   el.innerHTML = `本笔：应收 <b>${money(total)}</b>，成本 <b>${money(q * cost)}</b>，毛利 <b style="color:${profit >= 0 ? "#16a34a" : "#dc2626"}">${money(profit)}</b>`
     + (q > maxQty + 1e-9 ? `<br><b class="debt-num">这批最多只能卖 ${qtyText(maxQty)} 个</b>` : "")
     + "<br>"
-    + (debt > 0.005
+    + (debt > 0.0005
       ? `实收 <b class="paid-num">${money(paid)}</b>，<b class="debt-num">还欠 ${money(debt)}</b>`
       : `实收 <b class="paid-num">${money(paid)}</b> · 已结清 ✓`);
 }
@@ -2709,7 +2723,7 @@ function fillEditPaid(mode) {
   const el = document.getElementById("e-paid");
   if (!el) return;
   const total = numv("e-qty") * numv("e-price");
-  el.value = mode === "zero" ? "0" : String(Math.round(total * 100) / 100);
+  el.value = mode === "zero" ? "0" : String(Math.round(total * 1000) / 1000);
   updateEditHint();
 }
 
@@ -2726,7 +2740,7 @@ function sellRowHtml() {
   return `<div class="buy-row sell-row">
     <div><input class="sp" list="dl-sproduct" placeholder="商品名称" autocomplete="off"><span class="lpk"></span></div>
     <input type="number" class="sq" min="0" step="1" inputmode="numeric" placeholder="个数">
-    <input type="number" class="sprice" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+    <input type="number" class="sprice" min="0" step="0.001" inputmode="decimal" placeholder="0.000">
     <button type="button" class="del" title="删掉这一行" onclick="delSellRow(this)">✕</button>
   </div>`;
 }
@@ -2804,7 +2818,7 @@ function onSellProductInput(row) {
     if (!known) {
       lpk.textContent = "⚠ 没有这个商品的进货记录";
       lpk.className = "lpk miss";
-    } else if (!(stock > 0.005)) {
+    } else if (!(stock > 0.0005)) {
       lpk.textContent = "已卖完 · 卖几个就自动补几个进货（能直接卖）";
       lpk.className = "lpk warn";
     } else if (stock < 2) {
@@ -2849,7 +2863,7 @@ function openBulkSellModal(preCustomer) {
     <div class="form-row" style="margin-top:12px">
       <label>本次实收金额（¥）— 没收全就填实际收到的</label>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="number" id="b-paid" min="0" step="0.01" placeholder="0.00" style="flex:1">
+        <input type="number" id="b-paid" min="0" step="0.001" placeholder="0.00" style="flex:1">
         <button type="button" class="btn btn-outline btn-sm" onclick="fillBulkPaid('full')">全款</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="fillBulkPaid('zero')">先欠着</button>
       </div>
@@ -2943,7 +2957,7 @@ function bulkSum() {
     if (!d.product) return;
     n += 1; total += d.qty * d.price; qty += d.qty;
   });
-  return { total: Math.round(total * 100) / 100, qty: qty, n: n };
+  return { total: Math.round(total * 1000) / 1000, qty: qty, n: n };
 }
 
 function refreshBulkHint() {
@@ -2951,14 +2965,14 @@ function refreshBulkHint() {
   if (!el) return;
   const s = bulkSum();
   const paidEl = document.getElementById("b-paid");
-  if (!bulkCtx.paidTouched && paidEl) paidEl.value = s.total > 0 ? String(Math.round(s.total * 100) / 100) : "";
+  if (!bulkCtx.paidTouched && paidEl) paidEl.value = s.total > 0 ? String(Math.round(s.total * 1000) / 1000) : "";
   const raw = paidEl ? String(paidEl.value).trim() : "";
   const paid = raw === "" ? s.total : Math.max(0, Math.min(parseFloat(raw) || 0, s.total));
-  const debt = Math.round((s.total - paid) * 100) / 100;
+  const debt = Math.round((s.total - paid) * 1000) / 1000;
   if (!s.n) { el.textContent = "还没有填商品：填上商品名、数量、卖价就能算钱。"; return; }
   if (!(s.qty > 0)) { el.innerHTML = `已填 <b>${s.n}</b> 种商品，把<b>数量</b>填上就能算钱。`; return; }
   el.innerHTML = `已填 <b>${s.n}</b> 种，共 <b>${qtyText(s.qty)}</b> 个，应收 <b>${money(s.total)}</b><br>`
-    + (debt > 0.005
+    + (debt > 0.0005
       ? `实收 <b class="paid-num">${money(paid)}</b>，<b class="debt-num">还欠 ${money(debt)}</b>（之后在「客户记录」里点「收款」登记）`
       : `实收 <b class="paid-num">${money(paid)}</b> · 已结清 ✓`);
 }
@@ -2967,7 +2981,7 @@ function fillBulkPaid(mode) {
   const el = document.getElementById("b-paid");
   if (!el) return;
   const t = bulkSum().total;
-  el.value = mode === "zero" ? "0" : (t > 0 ? String(Math.round(t * 100) / 100) : "");
+  el.value = mode === "zero" ? "0" : (t > 0 ? String(Math.round(t * 1000) / 1000) : "");
   bulkCtx.paidTouched = (mode === "zero");
   refreshBulkHint();
 }
@@ -2986,7 +3000,7 @@ function createBulkOrder(picks, cust, date, paidEl) {
   Object.keys(needMap).forEach(name => {
     const before = statMap[name] || 0;
     const gap = Math.round((needMap[name] - before) * 100) / 100;
-    if (gap <= 0.005) return;
+    if (gap <= 0.0005) return;
     const lc = lastCostOf(name);
     const cost = (lc === "" || lc == null) ? 0 : (Number(lc) || 0);
     db.records.push({
@@ -3020,17 +3034,17 @@ function createBulkOrder(picks, cust, date, paidEl) {
   });
 
   // 实收金额按金额比例分摊到每笔明细，这样每笔的「欠款」都对得上
-  let remainPaid = Math.round(paidTotal * 100) / 100;
-  let remainAmt = Math.round(total * 100) / 100;
+  let remainPaid = Math.round(paidTotal * 1000) / 1000;
+  let remainAmt = Math.round(total * 1000) / 1000;
   created.forEach((x, i) => {
-    const amt = Math.round(x.s.qty * x.s.price * 100) / 100;
+    const amt = Math.round(x.s.qty * x.s.price * 1000) / 1000;
     let pay;
     if (i === created.length - 1) pay = remainPaid;
-    else pay = remainAmt > 0.005 ? Math.round(remainPaid * (amt / remainAmt) * 100) / 100 : 0;
+    else pay = remainAmt > 0.0005 ? Math.round(remainPaid * (amt / remainAmt) * 1000) / 1000 : 0;
     pay = Math.max(0, Math.min(amt, pay));
     x.s.paid = pay;
-    remainPaid = Math.round((remainPaid - pay) * 100) / 100;
-    remainAmt = Math.round((remainAmt - amt) * 100) / 100;
+    remainPaid = Math.round((remainPaid - pay) * 1000) / 1000;
+    remainAmt = Math.round((remainAmt - amt) * 1000) / 1000;
   });
 
   return { orderNo: orderNo, count: created.length, total: total, paid: paidTotal, restock: restock };
@@ -3105,7 +3119,7 @@ function openReceiptModal(name) {
       <td class="num">${money(saleTotal(x.s))}</td>
       <td class="num"><span class="paid-num">${money(salePaid(x.s))}</span></td>
       <td class="num"><span class="debt-num">${money(x.debt)}</span></td>
-      <td class="num"><input type="number" id="rc-${i}" min="0" step="0.01" placeholder="${x.debt}" style="width:98px;padding:5px 6px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;font-family:inherit"></td>
+      <td class="num"><input type="number" id="rc-${i}" min="0" step="0.001" placeholder="${x.debt}" style="width:98px;padding:5px 6px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;font-family:inherit"></td>
     </tr>`).join("");
 
   showModal("收款 · " + name, `
@@ -3129,13 +3143,13 @@ function openReceiptModal(name) {
       const el = document.getElementById("rc-" + i);
       const v = el ? parseFloat(el.value) : NaN;
       if (!(v > 0)) return;
-      x.s.paid = Math.min(saleTotal(x.s), Math.round((salePaid(x.s) + v) * 100) / 100);
+      x.s.paid = Math.min(saleTotal(x.s), Math.round((salePaid(x.s) + v) * 1000) / 1000);
       got += v; added += 1;
     });
     if (!added) { alert("还没有填这次收到的金额"); return false; }
     save(); renderAll();
     const left = debtByCustomer()[name] || 0;
-    setTimeout(() => alert(`已登记收款 ${money(got)}。该客户${left > 0.005 ? "剩余欠款 " + money(left) : "已全部结清 ✓"}`), 80);
+    setTimeout(() => alert(`已登记收款 ${money(got)}。该客户${left > 0.0005 ? "剩余欠款 " + money(left) : "已全部结清 ✓"}`), 80);
     return true;
   });
 }
@@ -3541,7 +3555,7 @@ function printStatement(name) {
   rows.sort((a, b) => String(a.s.date).localeCompare(String(b.s.date)));
   const total = rows.reduce((a, x) => a + saleTotal(x.s), 0);
   const paid = rows.reduce((a, x) => a + salePaid(x.s), 0);
-  const debt = Math.round((total - paid) * 100) / 100;
+  const debt = Math.round((total - paid) * 1000) / 1000;
   const c = db.customers.find(x => x.name === name) || {};
   const from = rows[0].s.date || "", to = rows[rows.length - 1].s.date || "";
 
@@ -3577,7 +3591,7 @@ function printStatement(name) {
     <div class="slip-sign"><span>核对人</span><span>客户确认</span><span>日期</span></div>
     <div class="slip-note">如有疑问请在收到对账单后 3 日内提出，逾期视为核对无误。</div>
   `;
-  openPrint(debt > 0.005 ? `共 ${rows.length} 笔，尚欠 ${money(debt)}` : `共 ${rows.length} 笔，已全部结清`);
+  openPrint(debt > 0.0005 ? `共 ${rows.length} 笔，尚欠 ${money(debt)}` : `共 ${rows.length} 笔，已全部结清`);
 }
 
 /* ================= 导入导出 ================= */
