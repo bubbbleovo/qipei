@@ -48,12 +48,6 @@
   .tag-stock { background: #dbeafe; color: #1d4ed8; }
   .tag-out { background: #fee2e2; color: #dc2626; }
   .tag-low { background: #fef3c7; color: #b45309; }
-  .code-tag { display: inline-block; background: #ede9fe; color: #6d28d9; border-radius: 5px; padding: 1px 6px; font-size: 11px; font-weight: 700; margin-right: 6px; font-variant-numeric: tabular-nums; vertical-align: 1px; }
-  .code-list { max-height: 52vh; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; }
-  .code-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #f1f5f9; }
-  .code-row:last-child { border-bottom: none; }
-  .code-row .code-name { flex: 1; min-width: 0; font-size: 13px; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .code-row .code-input { width: 110px; flex: none; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; font-family: inherit; text-align: center; }
   .modal-mask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 12px 60px; }
   .modal-mask.show { display: flex; }
   .modal { position: relative; background: #fff; border-radius: 12px; padding: 18px; width: 100%; max-width: 500px; box-shadow: 0 10px 40px rgba(0,0,0,.22); }
@@ -255,7 +249,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v37</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v38</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -302,8 +296,7 @@
       <div class="toolbar">
         <button class="btn btn-primary btn-sm" onclick="openBulkBuyModal()">＋ 记进货</button>
         <button class="btn btn-success btn-sm" onclick="openBulkSellModal()">＋ 记卖货</button>
-        <button class="btn btn-outline btn-sm" onclick="openCodeManager()">🏷 管理货号</button>
-        <input type="text" id="stockSearch" placeholder="搜名称 / 货号" oninput="renderStock()" style="flex:1;min-width:130px">
+        <input type="text" id="stockSearch" placeholder="搜商品名称" oninput="renderStock()" style="flex:1;min-width:130px">
         <select id="stockProduct" onchange="renderStock()"><option value="">全部商品</option></select>
         <select id="stockState" onchange="renderStock()" title="按有没有货筛选">
           <option value="">全部商品</option>
@@ -509,72 +502,13 @@ if (window.AndroidBridge && !localStorage.getItem("jnqipei_inapp")) {
   try { AndroidBridge.migrate(localStorage.getItem(KEY) || ""); } catch (e) { }
 }
 
-function blankDB() { return { records: [], customers: [], products: [], seq: 1, orderSeq: 1 }; }
+function blankDB() { return { records: [], customers: [], seq: 1, orderSeq: 1 }; }
 
-/* ================= 商品货号（v37）=================
-   商品名仍是主键（保持兼容）；db.products = [{name, code}] 存名称↔货号。
-   货号默认自动生成 001/002…，可在「管理货号」里自己改。 */
-function normCode(c) { return String(c == null ? "" : c).trim().toUpperCase(); }
-function nextCode(list) {
-  let max = 0;
-  (list || []).forEach(p => { const m = /(\d+)$/.exec(String(p.code || "")); if (m) max = Math.max(max, Number(m[1]) || 0); });
-  return String(max + 1).padStart(3, "0");
-}
-function freshCode(list) {
-  let c = nextCode(list);
-  const used = new Set((list || []).map(p => normCode(p.code)).filter(Boolean));
-  while (used.has(c)) c = String((Number(c) || 0) + 1).padStart(3, "0");
-  return c;
-}
-function codeOf(name) {
-  name = String(name || "");
-  const p = (db.products || []).find(x => x.name === name);
-  return p ? (p.code || "") : "";
-}
-function nameOfCode(code) {
-  code = normCode(code);
-  if (!code) return "";
-  const p = (db.products || []).find(x => normCode(x.code) === code);
-  return p ? p.name : "";
-}
-/* 输入可能是货号 → 解析成商品名；商品名原样返回 */
-function resolveProduct(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return "";
-  const byCode = nameOfCode(s);
-  return byCode || s;
-}
-/* 确保商品在档案里并有货号；返回该货号 */
-function ensureProduct(name, code) {
-  name = String(name || "").trim();
-  if (!name) return "";
-  if (!Array.isArray(db.products)) db.products = [];
-  let p = db.products.find(x => x.name === name);
-  const want = normCode(code);
-  if (p) {
-    if (want && want !== normCode(p.code) && !db.products.some(x => x !== p && normCode(x.code) === want)) p.code = want;
-    return p.code;
-  }
-  let c = want;
-  if (c && db.products.some(x => normCode(x.code) === c)) c = "";
-  if (!c) c = freshCode(db.products);
-  db.products.push({ name: name, code: c });
-  return c;
-}
-/* 商品名旁的货号小标签 */
-function codeTag(name) {
-  const c = codeOf(name);
-  return c ? `<span class="code-tag">${esc(c)}</span>` : "";
-}
-/* 商品输入 datalist：商品名 + 货号都作为可选项，选货号也能开单 */
+/* 商品输入：把输入规整成商品名（去掉首尾空格） */
+function resolveProduct(raw) { return String(raw == null ? "" : raw).trim(); }
+/* 商品输入 datalist：只列商品名 */
 function prodOptsHtml() {
-  let s = "";
-  productsInUse().forEach(n => {
-    const c = codeOf(n);
-    s += `<option value="${esc(n)}">${c ? esc(n) + "（货号 " + esc(c) + "）" : esc(n)}</option>`;
-    if (c) s += `<option value="${esc(c)}">按货号 ${esc(c)} → ${esc(n)}</option>`;
-  });
-  return s;
+  return productsInUse().map(n => `<option value="${esc(n)}">`).join("");
 }
 
 function maxSeq(d) {
@@ -611,23 +545,6 @@ function normalize(d) {
     })
   }));
   out.customers = (d.customers || []).map(c => ({ id: c.id, name: c.name, phone: c.phone || "", note: c.note || "" }));
-  /* 货号档案：保留已存的，再给还没编号的商品自动生成（按首次出现顺序） */
-  const prods = [];
-  const seenName = new Set();
-  (d.products || []).forEach(p => {
-    if (!p || !p.name) return;
-    const name = String(p.name);
-    if (seenName.has(name)) return;
-    seenName.add(name);
-    prods.push({ name: name, code: normCode(p.code) });
-  });
-  out.records.forEach(r => {
-    const name = String(r.product || "").trim();
-    if (!name || seenName.has(name)) return;
-    seenName.add(name);
-    prods.push({ name: name, code: freshCode(prods) });
-  });
-  out.products = prods;
   out.seq = Math.max(Number(d.seq) || 1, maxSeq(out));
   out.orderSeq = Math.max(Number(d.orderSeq) || 1, maxOrderSeq(out) + 1);
   return out;
@@ -1038,7 +955,7 @@ function filteredSales() {
     if (f.product && x.product !== f.product) return false;
     if (f.debtOnly && x.debt <= 0.0005) return false;
     if (f.kw) {
-      const hay = (x.customer + " " + x.product + " " + codeOf(x.product) + " " + x.order).toLowerCase();
+      const hay = (x.customer + " " + x.product + " " + x.order).toLowerCase();
       if (!hay.includes(f.kw)) return false;
     }
     return true;
@@ -1143,7 +1060,7 @@ function renderSales() {
       cells: [
         { l: "日期", v: esc(x.date || "—"), cls: "first" },
         { l: "客户", v: esc(x.customer) },
-        { l: "商品", v: esc(x.product) + (x.order ? `<span class="order-tag">${esc(String(x.order).slice(-3))}</span>` : ""), h: codeTag(x.product) + esc(x.product) + (x.order ? `<span class="order-tag">${esc(String(x.order).slice(-3))}</span>` : "") },
+        { l: "商品", v: esc(x.product) + (x.order ? `<span class="order-tag">${esc(String(x.order).slice(-3))}</span>` : ""), h: esc(x.product) + (x.order ? `<span class="order-tag">${esc(String(x.order).slice(-3))}</span>` : "") },
         { l: "数量", v: qtyText(x.qty), cls: "num" },
         { l: "单价", v: money(x.price), cls: "num" },
         { l: "金额", v: money(x.total), cls: "num" },
@@ -1255,8 +1172,8 @@ function renderSales() {
 function salesCsvRows() {
   const list = filteredSales();
   if (salesView === "flow") {
-    const rows = [["卖出日期", "客户", "货号", "商品", "数量", "单价", "金额", "已收", "欠款", "单号"]];
-    list.forEach(x => rows.push([x.date, x.customer, codeOf(x.product), x.product, qtyText(x.qty), x.price, x.total, x.paid, x.debt, x.order]));
+    const rows = [["卖出日期", "客户", "商品", "数量", "单价", "金额", "已收", "欠款", "单号"]];
+    list.forEach(x => rows.push([x.date, x.customer, x.product, qtyText(x.qty), x.price, x.total, x.paid, x.debt, x.order]));
     return rows;
   }
   if (salesView === "cust") {
@@ -1321,10 +1238,7 @@ function initFilters() {
   fp.dataset.first = '<option value="">全部商品</option>';
   fc.dataset.first = '<option value="">全部客户</option>';
   const cur = fp.value;
-  fp.innerHTML = fp.dataset.first + productsInUse().map(n => {
-    const c = codeOf(n);
-    return `<option value="${esc(n)}">${c ? esc(c) + " · " : ""}${esc(n)}</option>`;
-  }).join("");
+  fp.innerHTML = fp.dataset.first + productsInUse().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
   fp.value = [...fp.options].some(o => o.value === cur) ? cur : "";
   fillSelect(fc, customersInUse());
 }
@@ -1345,7 +1259,7 @@ function filteredRecords() {
     if (f.from && String(r.date) < f.from) return false;
     if (f.to && String(r.date) > f.to) return false;
     if (f.kw) {
-      const hay = (r.product + " " + codeOf(r.product) + " " + (r.supplier || "") + " " + (r.note || "") + " " +
+      const hay = (r.product + " " + (r.supplier || "") + " " + (r.note || "") + " " +
         (r.sales || []).map(s => s.customer || "").join(" ")).toLowerCase();
       if (!hay.includes(f.kw)) return false;
     }
@@ -1392,7 +1306,7 @@ function renderRecords() {
 
   document.getElementById("recordsTable").innerHTML = list.length ? `
     <thead><tr>
-      <th>进货日期</th><th>货号</th><th>商品</th><th>进货商家</th><th class="num">进价</th>
+      <th>进货日期</th><th>商品</th><th>进货商家</th><th class="num">进价</th>
       <th class="num">进货数</th><th class="num">已卖</th><th class="num">在库</th>
       <th>卖出明细（客户 / 售价）</th><th class="num">毛利</th><th>操作</th>
     </tr></thead>
@@ -1401,7 +1315,6 @@ function renderRecords() {
       const sq = soldQtyOf(r), st = stockOf(r), pf = profitOf(r);
       return `<tr>
         <td>${esc(r.date)}</td>
-        <td>${codeTag(r.product)}</td>
         <td><b>${esc(r.product)}</b>${r.note ? `<div class="hint" style="margin-top:2px">${esc(r.note)}</div>` : ""}</td>
         <td>${esc(r.supplier || "-")}</td>
         <td class="num">${money(r.cost)}</td>
@@ -1416,7 +1329,7 @@ function renderRecords() {
         </div></td>
       </tr>`;
     }).join("")}
-    </tbody>` : `<tbody><tr><td colspan="11"><div class="empty-tip">还没有记录，点「＋ 记进货」开始</div></td></tr></tbody>`;
+    </tbody>` : `<tbody><tr><td colspan="10"><div class="empty-tip">还没有记录，点「＋ 记进货」开始</div></td></tr></tbody>`;
   const pEl = document.getElementById("pager-rec");
   if (pEl) pEl.innerHTML = pagerHtml("rec", pg);
 }
@@ -1433,10 +1346,8 @@ function fillStockSelect() {
   const cur = sel.value;
   const rows = productStats().filter(s => s.inQty > 0)
     .sort((a, b) => b.stockQty - a.stockQty || a.product.localeCompare(b.product, "zh"));
-  sel.innerHTML = '<option value="">全部商品</option>' + rows.map(s => {
-    const c = codeOf(s.product);
-    return `<option value="${esc(s.product)}">${c ? esc(c) + " · " : ""}${esc(s.product)}（剩 ${qtyText(s.stockQty)}）</option>`;
-  }).join("");
+  sel.innerHTML = '<option value="">全部商品</option>' + rows.map(s =>
+    `<option value="${esc(s.product)}">${esc(s.product)}（剩 ${qtyText(s.stockQty)}）</option>`).join("");
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
 }
 
@@ -1453,7 +1364,7 @@ function renderStock() {
   let stats = productStats().filter(s => s.inQty > 0);
   const allCount = stats.length;
   if (sel.value) stats = stats.filter(s => s.product === sel.value);
-  if (kw) stats = stats.filter(s => (s.product + " " + codeOf(s.product)).toLowerCase().includes(kw));
+  if (kw) stats = stats.filter(s => s.product.toLowerCase().includes(kw));
   if (state === "in") stats = stats.filter(s => s.stockQty > 0);
   else if (state === "out") stats = stats.filter(s => s.stockQty <= 0);
 
@@ -1483,16 +1394,15 @@ function renderStock() {
       : state === "in" ? "当前所有商品都已卖完，选「已卖完（没货）」可以查看这些商品"
         : state === "out" ? "目前没有卖完的商品，所有商品都还有库存"
           : "暂无库存数据";
-    document.getElementById("stockTable").innerHTML = `<tbody><tr><td colspan="8"><div class="empty-tip">${msg}</div></td></tr></tbody>`;
+    document.getElementById("stockTable").innerHTML = `<tbody><tr><td colspan="7"><div class="empty-tip">${msg}</div></td></tr></tbody>`;
     const pe = document.getElementById("pager-stock");
     if (pe) pe.innerHTML = "";
     return;
   }
 
   document.getElementById("stockTable").innerHTML = `
-    <thead><tr><th>货号</th><th>商品</th><th class="num">在库个数</th><th class="num">进货均价</th><th class="num">库存成本</th><th class="num">累计进货</th><th class="num">已卖出</th><th>操作</th></tr></thead>
+    <thead><tr><th>商品</th><th class="num">在库个数</th><th class="num">进货均价</th><th class="num">库存成本</th><th class="num">累计进货</th><th class="num">已卖出</th><th>操作</th></tr></thead>
     <tbody>${pg.rows.map(s => `<tr>
-      <td>${codeTag(s.product)}</td>
       <td><b>${esc(s.product)}</b><div class="hint">${s.batches} 批${s.stockQty <= 0 ? " · 已卖完" : ""}</div></td>
       <td class="num"><b style="color:${s.stockQty > 0 ? "#1e3a5f" : "#9ca3af"}">${qtyText(s.stockQty)}</b></td>
       <td class="num">${money(s.inQty ? s.inValue / s.inQty : 0)}</td>
@@ -1809,9 +1719,8 @@ function renderDash() {
   const stats = productStats().sort((a, b) => b.profit - a.profit);
   const pg = paginate(stats, "prod", String(stats.length));
   document.getElementById("productTable").innerHTML = stats.length ? `
-    <thead><tr><th>货号</th><th>商品</th><th class="num">进货个数</th><th class="num">进货均价</th><th class="num">卖出个数</th><th class="num">销售均价</th><th class="num">在库</th><th class="num">毛利</th><th></th></tr></thead>
+    <thead><tr><th>商品</th><th class="num">进货个数</th><th class="num">进货均价</th><th class="num">卖出个数</th><th class="num">销售均价</th><th class="num">在库</th><th class="num">毛利</th><th></th></tr></thead>
     <tbody>${pg.rows.map(s => `<tr>
-      <td>${codeTag(s.product)}</td>
       <td><b>${esc(s.product)}</b></td>
       <td class="num">${qtyText(s.inQty)}</td>
       <td class="num">${money(s.inQty ? s.inValue / s.inQty : 0)}</td>
@@ -1820,7 +1729,7 @@ function renderDash() {
       <td class="num">${qtyText(s.stockQty)}</td>
       <td class="num" style="color:${s.profit >= 0 ? "#16a34a" : "#dc2626"};font-weight:600">${money(s.profit)}</td>
       <td><button class="btn btn-outline btn-sm" data-product="${esc(s.product)}" onclick="showProductRecords(this.dataset.product)">看记录</button></td>
-    </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="9"><div class="empty-tip">暂无数据</div></td></tr></tbody>`;
+    </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="8"><div class="empty-tip">暂无数据</div></td></tr></tbody>`;
   const pEl = document.getElementById("pager-prod");
   if (pEl) pEl.innerHTML = pagerHtml("prod", pg);
 }
@@ -1833,9 +1742,8 @@ function renderStockAlerts() {
     .filter(s => s.inQty > 0 && s.stockQty < 2)
     .sort((a, b) => a.stockQty - b.stockQty || a.product.localeCompare(b.product, "zh"));
   el.innerHTML = alerts.length ? `
-    <thead><tr><th>货号</th><th>商品</th><th class="num">在库</th><th>状态</th><th class="num">最近卖价</th><th></th></tr></thead>
+    <thead><tr><th>商品</th><th class="num">在库</th><th>状态</th><th class="num">最近卖价</th><th></th></tr></thead>
     <tbody>${alerts.map(s => `<tr>
-      <td>${codeTag(s.product)}</td>
       <td><b>${esc(s.product)}</b></td>
       <td class="num">${qtyText(s.stockQty)}</td>
       <td>${s.stockQty <= 0 ? '<span class="tag tag-out">已卖完</span>' : '<span class="tag tag-low">库存偏低</span>'}</td>
@@ -1844,7 +1752,7 @@ function renderStockAlerts() {
         <button class="btn btn-outline btn-sm" data-product="${esc(s.product)}" onclick="showProductRecords(this.dataset.product)">看记录</button>
         <button class="btn btn-primary btn-sm" data-product="${esc(s.product)}" onclick="openStockEdit(this.dataset.product)">改数量</button>
       </div></td>
-    </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="6"><div class="empty-tip">👍 暂无提醒，库存都还够</div></td></tr></tbody>`;
+    </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="5"><div class="empty-tip">👍 暂无提醒，库存都还够</div></td></tr></tbody>`;
 }
 
 /* ================= 渲染：每月利润 ================= */
@@ -2188,7 +2096,7 @@ function autoPush(silent) {
   });
 }
 function mergeDB(local, remote) {
-  const out = { records: [], customers: [], products: [], seq: 1, orderSeq: 1 };
+  const out = { records: [], customers: [], seq: 1, orderSeq: 1 };
   const idx = {};
   const add = r => {
     const k = String(r.id || "");
@@ -2206,11 +2114,6 @@ function mergeDB(local, remote) {
   const cm = {};
   (remote.customers || []).concat(local.customers || []).forEach(c => { const n = (c && c.name) || String(c); if (n) cm[n] = c; });
   out.customers = Object.keys(cm).map(n => cm[n]);
-  // 货号：以本地为准，云端有而本地没有的商品货号补进来（按名称去重）
-  const pm = {};
-  (remote.products || []).concat(local.products || []).forEach(p => { if (p && p.name && !pm[p.name]) pm[p.name] = p; });
-  (local.products || []).forEach(p => { if (p && p.name) pm[p.name] = p; }); // 本地覆盖云端
-  out.products = Object.keys(pm).map(n => pm[n]);
   out.seq = Math.max(Number(local.seq) || 0, Number(remote.seq) || 0, 1);
   out.orderSeq = Math.max(Number(local.orderSeq) || 0, Number(remote.orderSeq) || 0, 1);
   return out;
@@ -2354,7 +2257,6 @@ function openRecordModal(id) {
     };
     if (id) Object.assign(r, rec);
     else db.records.push(Object.assign({ id: nextId(), sales: [] }, rec));
-    ensureProduct(product);
     save(); renderAll(); return true;
   });
 
@@ -2481,7 +2383,7 @@ function openBulkBuyModal() {
     items.forEach(it => { db.records.push({
       id: nextId(), date: date, product: it.product, qty: it.qty,
       cost: it.cost, supplier: supplier, note: note, sales: []
-    }); ensureProduct(it.product); });
+    }); });
     save(); renderAll();
     const totalQty = items.reduce((a, b) => a + b.qty, 0);
     toast(`已记 ${items.length} 笔进货，共 ${qtyText(totalQty)} 个`);
@@ -2535,60 +2437,6 @@ function stockBatchesNewest(product) {
   return db.records
     .filter(r => r.product === product)
     .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) || 0) - (Number(a.id) || 0));
-}
-
-/* ================= 弹窗：管理商品货号 ================= */
-function codeManagerNames() {
-  // 直接用档案顺序；档案缺失的由 normalize 已补齐，这里兜底再并一次在售商品
-  const names = productsInUse().slice();
-  (db.products || []).forEach(p => { if (p.name && names.indexOf(p.name) < 0) names.push(p.name); });
-  return names;
-}
-function openCodeManager() {
-  const names = codeManagerNames();
-  if (!names.length) { alert("还没有商品。先记一笔进货，商品就会自动编号。"); return; }
-  const rowsHtml = names.map((n, i) => {
-    const c = codeOf(n);
-    return `<div class="code-row" data-name="${esc(n)}">
-      <span class="code-name" title="${esc(n)}">${esc(n)}</span>
-      <input class="code-input" value="${esc(c)}" placeholder="货号" maxlength="20">
-    </div>`;
-  }).join("");
-  showModal("🏷 管理商品货号", `
-    <div class="hint" style="margin-bottom:10px">给每个商品设一个货号，方便开单时按编号查找。留空会自动生成。货号不能重复。</div>
-    <div class="code-list" id="codeList">${rowsHtml}</div>
-    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-      <button type="button" class="btn btn-outline btn-sm" onclick="autoFillCodes()">自动重新编号</button>
-      <button type="button" class="btn btn-outline btn-sm" onclick="clearCodes()">清空所有货号</button>
-    </div>
-  `, () => {
-    const seen = {};
-    const dup = [];
-    const rows = [...document.querySelectorAll("#codeList .code-row")].map(row => ({
-      name: row.dataset.name,
-      code: normCode((row.querySelector(".code-input").value || "").trim())
-    }));
-    for (const r of rows) {
-      if (!r.code) continue;
-      if (seen[r.code]) { dup.push(r.code); continue; }
-      seen[r.code] = r.name;
-    }
-    if (dup.length) { alert("货号重复了：" + [...new Set(dup)].join("、") + "\n\n每个商品的货号要不一样。"); return false; }
-    // 重建档案（保持清单顺序）
-    db.products = rows.map(r => ({ name: r.name, code: r.code }));
-    // 留空的自动补号
-    db.products.forEach(p => { if (!p.code) p.code = freshCode(db.products); });
-    save(); renderAll();
-    toast("货号已保存");
-    return true;
-  });
-}
-function autoFillCodes() {
-  const inputs = [...document.querySelectorAll("#codeList .code-input")];
-  inputs.forEach((inp, i) => { inp.value = String(i + 1).padStart(3, "0"); });
-}
-function clearCodes() {
-  document.querySelectorAll("#codeList .code-input").forEach(inp => { inp.value = ""; });
 }
 
 function openStockEdit(product) {
