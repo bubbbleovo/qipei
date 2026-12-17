@@ -1,4 +1,4 @@
-const CACHE_NAME = "qipei-v37";
+const CACHE_NAME = "qipei-v38";
 const ASSETS = [
   "./",
   "./index.html",
