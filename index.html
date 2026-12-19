@@ -19,6 +19,9 @@
   .header h1 { font-size: 18px; font-weight: 600; }
   .header .sub { font-size: 11px; opacity: .78; margin-top: 3px; }
   .header-actions { display: flex; gap: 6px; }
+  .global-search { flex: 1 1 100%; display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+  .global-search input { flex: 1; min-width: 0; padding: 8px 11px; border: none; border-radius: 6px; font-size: 13px; font-family: inherit; }
+  .global-search .btn { flex: none; }
   .btn { border: none; border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 13px; font-weight: 500; white-space: nowrap; }
   .btn-primary { background: #2563eb; color: #fff; }
   .btn-primary:active { background: #1d4ed8; }
@@ -249,13 +252,18 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v39</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v40</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
     <button class="btn btn-outline" onclick="exportData()">导出备份</button>
     <button class="btn btn-outline" onclick="document.getElementById('importFile').click()">导入</button>
     <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(this)">
+  </div>
+  <div class="global-search">
+    <input type="text" id="gSearch" list="gSearchOpts" placeholder="🔍 输入商品名，查它的库存" onkeydown="if(event.key==='Enter')openGlobalStockSearch()">
+    <button class="btn btn-sm" style="background:#fff;color:#1e3a5f" onclick="openGlobalStockSearch()">查库存</button>
+    <datalist id="gSearchOpts"></datalist>
   </div>
 </div>
 
@@ -1445,6 +1453,79 @@ function showCustomerRecords(name) {
   renderRecords();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
+
+/* ================= 顶部通用搜索：按商品名查库存（v40） ================= */
+function fillGlobalSearchOpts() {
+  const dl = document.getElementById("gSearchOpts");
+  if (!dl) return;
+  dl.innerHTML = productsInUse().map(n => `<option value="${esc(n)}">`).join("");
+}
+/* 精确匹配优先，其次模糊匹配；返回匹配到的商品名数组 */
+function matchGlobalProduct(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  const names = productsInUse();
+  const exact = names.find(n => n.toLowerCase() === s.toLowerCase());
+  if (exact) return [exact];
+  const lower = s.toLowerCase();
+  return names.filter(n => n.toLowerCase().includes(lower));
+}
+function openGlobalStockSearch() {
+  const el = document.getElementById("gSearch");
+  const raw = el ? el.value : "";
+  if (!String(raw || "").trim()) { alert("请输入商品名称"); return; }
+  const hits = matchGlobalProduct(raw);
+  if (!hits.length) {
+    showInfoModal("没找到商品", `<div class="hint">没有叫「${esc(String(raw).trim())}」的商品。<br>先去「＋ 记进货」记一笔，这个商品就会出现。</div>`);
+    return;
+  }
+  if (hits.length > 1) {
+    // 多个模糊结果：列出来让用户点
+    const list = hits.map((n, i) => `<div style="padding:9px 4px;border-bottom:1px solid #f1f5f9">
+      <a class="mini-link" data-gp="${esc(n)}" onclick="globalStockPick(this.dataset.gp)">${esc(n)}</a></div>`).join("");
+    showInfoModal("找到多个商品", `<div class="hint" style="margin-bottom:8px">点一个查看它的库存：</div>${list}`);
+    return;
+  }
+  globalStockModal(hits[0]);
+}
+function globalStockPick(name) { closeModal(); globalStockModal(name); }
+function globalStockModal(product) {
+  const st = productStats(product)[0];
+  if (!st) { showInfoModal("没找到商品", `<div class="hint">「${esc(product)}」没有库存记录。</div>`); return; }
+  const lp = lastPriceOf(product);
+  // 各批明细：按进货日期从早到晚
+  const batches = db.records.filter(r => r.product === product)
+    .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id - b.id);
+  const rows = batches.map(r => {
+    const left = stockOf(r), sold = soldQtyOf(r);
+    return `<tr>
+      <td>${esc(r.date)}</td>
+      <td class="num">${money(r.cost)}</td>
+      <td class="num">${qtyText(r.qty)}</td>
+      <td class="num">${sold ? qtyText(sold) : '<span class="muted">0</span>'}</td>
+      <td class="num" style="font-weight:700;color:${left > 0 ? '#1e3a5f' : '#9ca3af'}">${qtyText(left)}</td>
+    </tr>`;
+  }).join("");
+  const grid = [
+    ["在库个数", qtyText(st.stockQty), st.stockQty > 0 ? "" : "red"],
+    ["库存成本", money(st.stockValue), ""],
+    ["累计进货", qtyText(st.inQty) + " 个", ""],
+    ["已卖出", qtyText(st.soldQty) + " 个", ""],
+    ["进货均价", money(st.inQty ? st.inValue / st.inQty : 0), ""],
+    ["最近卖价", lp > 0 ? money(lp) : "-", ""]
+  ].map(([l, v, c]) => `<div class="stat"><div class="label">${l}</div><div class="value ${c}">${v}</div></div>`).join("");
+  const html = `
+    <div class="stats-grid">${grid}</div>
+    <h2 style="margin:14px 0 8px">📦 各批进货明细（先进先出）</h2>
+    <div class="table-wrap"><table style="min-width:0">
+      <thead><tr><th>进货日期</th><th class="num">进价</th><th class="num">进货数</th><th class="num">已卖</th><th class="num">剩余</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    <div style="margin-top:12px"><a class="mini-link" data-gp="${esc(product)}" onclick="closeModal();showProductRecords(this.dataset.gp)">看这个商品的进货记录 →</a></div>`;
+  showInfoModal("📦 " + product + " · 库存", html, {
+    okText: "＋ 记卖货", onOk: () => openBulkSellModal(), cancelText: "关闭"
+  });
+}
 function sellProduct(product) {
   const batch = allRecords().slice().reverse().find(r => r.product === product && stockOf(r) > 0);
   if (!batch) { alert("该商品已无库存，先记一笔进货吧"); return; }
@@ -1850,7 +1931,7 @@ function renderMonthly() {
     : `<tbody><tr><td colspan="11"><div class="empty-tip">还没有卖出记录，卖货之后这里会按月统计利润</div></td></tr></tbody>`;
 }
 
-function renderAll() { renderRecords(); renderStock(); renderSales(); renderCustomers(); renderDash(); renderMonthly(); renderCustSales(); renderSync(); }
+function renderAll() { renderRecords(); renderStock(); renderSales(); renderCustomers(); renderDash(); renderMonthly(); renderCustSales(); renderSync(); fillGlobalSearchOpts(); }
 
 /* ================= 云同步（v31） ================= */
 const SYNC_API = "https://jianuo-qipei-sync.app.workbuddy.host/sync";
