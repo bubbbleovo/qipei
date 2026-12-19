@@ -249,7 +249,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v38</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v39</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -728,6 +728,9 @@ function orderSales(orderNo) {
   const out = [];
   if (!orderNo) return out;
   db.records.forEach(r => (r.sales || []).forEach(s => { if (s.order === orderNo) out.push({ r: r, s: s }); }));
+  // 开单时 sale.id 按填写行顺序逐行分配（第一行最小），这里按 id 升序还原填写顺序
+  // 这样送货单/图片上的商品顺序 = 开单时填写的先后顺序
+  out.sort((a, b) => (Number(a.s.id) || 0) - (Number(b.s.id) || 0));
   return out;
 }
 // 同一张单里同商品同价的合并成一行（跨批次时打印更好看）
