@@ -252,7 +252,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v40</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v41</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -408,6 +408,19 @@
   <!-- 经营汇总 -->
   <section id="tab-dash" style="display:none">
     <div class="stats-grid" id="statsGrid"></div>
+    <div class="card" id="expenseCard">
+      <h2>⛽ 加油支出</h2>
+      <div class="hint" style="margin-bottom:10px">出去卖货加油的钱记这里。只记支出，会自动从下面的净利润里扣掉。</div>
+      <div class="toolbar">
+        <input type="date" id="exp-date" title="加油日期">
+        <input type="number" id="exp-amount" min="0" step="0.001" inputmode="decimal" placeholder="金额 ¥" style="width:130px">
+        <input type="text" id="exp-note" placeholder="备注（如：加油站 / 车牌）" style="flex:1;min-width:120px">
+        <button class="btn btn-primary btn-sm" onclick="addExpense()">＋ 记一笔</button>
+      </div>
+      <div id="expenseSum"></div>
+      <div class="table-wrap"><table id="expenseTable"></table></div>
+      <div id="pager-expense"></div>
+    </div>
     <div class="card">
       <h2>📅 每月利润</h2>
       <div class="hint" style="margin-bottom:10px">按卖出日期归月：销售额 − 成本 = 毛利。「当月进货」按进货日期另算，两者不同月属正常（先进后卖）。</div>
@@ -510,7 +523,7 @@ if (window.AndroidBridge && !localStorage.getItem("jnqipei_inapp")) {
   try { AndroidBridge.migrate(localStorage.getItem(KEY) || ""); } catch (e) { }
 }
 
-function blankDB() { return { records: [], customers: [], seq: 1, orderSeq: 1 }; }
+function blankDB() { return { records: [], customers: [], expenses: [], seq: 1, orderSeq: 1 }; }
 
 /* 商品输入：把输入规整成商品名（去掉首尾空格） */
 function resolveProduct(raw) { return String(raw == null ? "" : raw).trim(); }
@@ -526,6 +539,7 @@ function maxSeq(d) {
     (r.sales || []).forEach(s => { m = Math.max(m, Number(s.id) || 0); });
   });
   (d.customers || []).forEach(c => { m = Math.max(m, Number(c.id) || 0); });
+  (d.expenses || []).forEach(e => { m = Math.max(m, Number(e.id) || 0); });
   return m + 1;
 }
 
@@ -553,6 +567,7 @@ function normalize(d) {
     })
   }));
   out.customers = (d.customers || []).map(c => ({ id: c.id, name: c.name, phone: c.phone || "", note: c.note || "" }));
+  out.expenses = (d.expenses || []).map(e => ({ id: e.id, date: e.date || "", amount: Number(e.amount) || 0, note: e.note || "" }));
   out.seq = Math.max(Number(d.seq) || 1, maxSeq(out));
   out.orderSeq = Math.max(Number(d.orderSeq) || 1, maxOrderSeq(out) + 1);
   return out;
@@ -1793,6 +1808,8 @@ function renderDash() {
     ["累计进货", qtyText(inQty) + " 个 / " + money(inAmt), ""],
     ["累计销售", qtyText(soldQty) + " 个 / " + money(soldAmt), "green"],
     ["累计毛利", money(profit), profit >= 0 ? "green" : "red"],
+    ["累计支出", money(expenseTotal()), "red"],
+    ["净利润", money(profit - expenseTotal()), profit - expenseTotal() >= 0 ? "green" : "red"],
     ["已收货款", money(paid), "green"],
     ["未收欠款", money(debt), debt > 0.0005 ? "red" : ""],
     ["在库库存", qtyText(stockQty) + " 个", ""],
@@ -1931,7 +1948,48 @@ function renderMonthly() {
     : `<tbody><tr><td colspan="11"><div class="empty-tip">还没有卖出记录，卖货之后这里会按月统计利润</div></td></tr></tbody>`;
 }
 
-function renderAll() { renderRecords(); renderStock(); renderSales(); renderCustomers(); renderDash(); renderMonthly(); renderCustSales(); renderSync(); fillGlobalSearchOpts(); }
+/* ================= 加油支出（只记支出） ================= */
+function expenseTotal() {
+  return (db.expenses || []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+}
+function renderExpenses() {
+  const el = document.getElementById("expenseTable");
+  if (!el) return;
+  const dt = document.getElementById("exp-date");
+  if (dt && !dt.value) dt.value = today();
+  const list = (db.expenses || []).slice().sort((a, b) =>
+    String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.id) || 0) - (Number(a.id) || 0));
+  const sum = document.getElementById("expenseSum");
+  if (sum) sum.innerHTML = `<div class="sum-bar"><span>共 <b>${list.length}</b> 笔</span><span>合计支出 <span class="debt-num">${money(expenseTotal())}</span></span></div>`;
+  const pg = paginate(list, "expense", String(list.length));
+  el.innerHTML = list.length ? `
+    <thead><tr><th>日期</th><th class="num">金额</th><th>备注</th><th></th></tr></thead>
+    <tbody>${pg.rows.map(e => `<tr>
+      <td>${esc(e.date || "-")}</td>
+      <td class="num" style="color:#dc2626;font-weight:600">${money(e.amount)}</td>
+      <td>${e.note ? esc(e.note) : '<span class="muted">-</span>'}</td>
+      <td><button class="btn btn-outline btn-sm" onclick="delExpense(${Number(e.id) || 0})">删除</button></td>
+    </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="4"><div class="empty-tip">还没有记加油支出</div></td></tr></tbody>`;
+  const pEl = document.getElementById("pager-expense");
+  if (pEl) pEl.innerHTML = pagerHtml("expense", pg);
+}
+function addExpense() {
+  const date = val("exp-date") || today();
+  const amount = numv("exp-amount");
+  if (!(amount > 0)) { toast("请填写加油金额"); return; }
+  if (!db.expenses) db.expenses = [];
+  db.expenses.push({ id: nextId(), date: date, amount: amount, note: val("exp-note") });
+  const amt = document.getElementById("exp-amount"); if (amt) amt.value = "";
+  const note = document.getElementById("exp-note"); if (note) note.value = "";
+  save(); renderAll(); toast("已记下加油支出 " + money(amount));
+}
+function delExpense(id) {
+  if (!window.confirm("删除这笔加油支出？")) return;
+  db.expenses = (db.expenses || []).filter(e => Number(e.id) !== Number(id));
+  save(); renderAll();
+}
+
+function renderAll() { renderRecords(); renderStock(); renderSales(); renderCustomers(); renderDash(); renderMonthly(); renderCustSales(); renderSync(); renderExpenses(); fillGlobalSearchOpts(); }
 
 /* ================= 云同步（v31） ================= */
 const SYNC_API = "https://jianuo-qipei-sync.app.workbuddy.host/sync";
@@ -2180,7 +2238,7 @@ function autoPush(silent) {
   });
 }
 function mergeDB(local, remote) {
-  const out = { records: [], customers: [], seq: 1, orderSeq: 1 };
+  const out = { records: [], customers: [], expenses: [], seq: 1, orderSeq: 1 };
   const idx = {};
   const add = r => {
     const k = String(r.id || "");
@@ -2200,6 +2258,9 @@ function mergeDB(local, remote) {
   out.customers = Object.keys(cm).map(n => cm[n]);
   out.seq = Math.max(Number(local.seq) || 0, Number(remote.seq) || 0, 1);
   out.orderSeq = Math.max(Number(local.orderSeq) || 0, Number(remote.orderSeq) || 0, 1);
+  const em = {};
+  (remote.expenses || []).concat(local.expenses || []).forEach(e => { const k = String(e && e.id || ""); if (k) em[k] = e; });
+  out.expenses = Object.keys(em).map(k => em[k]);
   return out;
 }
 function autoCheck(manual) {
