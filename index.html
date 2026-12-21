@@ -252,7 +252,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v41</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v42</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -423,7 +423,7 @@
     </div>
     <div class="card">
       <h2>📅 每月利润</h2>
-      <div class="hint" style="margin-bottom:10px">按卖出日期归月：销售额 − 成本 = 毛利。「当月进货」按进货日期另算，两者不同月属正常（先进后卖）。</div>
+      <div class="hint" style="margin-bottom:10px">按卖出日期归月：销售额 − 成本 = 毛利；加油支出按支出日期归月，净利润 = 毛利 − 加油支出。「当月进货」按进货日期另算，两者不同月属正常（先进后卖）。</div>
       <div class="toolbar">
         <select id="monthRange" onchange="renderMonthly()">
           <option value="12">最近 12 个月</option>
@@ -801,7 +801,7 @@ function debtsOf(name) {
 function monthlyStats() {
   const map = {};
   const ensure = m => map[m] || (map[m] = {
-    month: m, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, inAmt: 0, inQty: 0
+    month: m, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, inAmt: 0, inQty: 0, expense: 0
   });
   db.records.forEach(r => {
     const c = Number(r.cost) || 0;
@@ -816,7 +816,11 @@ function monthlyStats() {
     const mi = String(r.date || "").slice(0, 7);
     if (mi) { const oi = ensure(mi); oi.inQty += Number(r.qty) || 0; oi.inAmt += (Number(r.qty) || 0) * c; }
   });
-  return Object.values(map).filter(o => o.count || o.inQty).sort((a, b) => b.month.localeCompare(a.month));
+  (db.expenses || []).forEach(e => {
+    const m = String(e.date || "").slice(0, 7);
+    if (m) ensure(m).expense += Number(e.amount) || 0;
+  });
+  return Object.values(map).filter(o => o.count || o.inQty || o.expense).sort((a, b) => b.month.localeCompare(a.month));
 }
 
 /* 某个月里每一天的利润（按卖出日期归属） */
@@ -827,13 +831,19 @@ function dailyStats(month) {
     (r.sales || []).forEach(s => {
       const d = String(s.date || r.date || "");
       if (!d || d.slice(0, 7) !== month) return;
-      const o = map[d] || (map[d] = { date: d, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0 });
+      const o = map[d] || (map[d] = { date: d, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, expense: 0 });
       const q = Number(s.qty) || 0, p = Number(s.price) || 0;
       o.count += 1; o.qty += q; o.amt += q * p; o.cost += q * c;
       o.profit += q * (p - c); o.paid += salePaid(s); o.debt += saleDebt(s);
     });
   });
-  return Object.values(map).sort((a, b) => b.date.localeCompare(a.date));
+  (db.expenses || []).forEach(e => {
+    const d = String(e.date || "");
+    if (!d || d.slice(0, 7) !== month) return;
+    const o = map[d] || (map[d] = { date: d, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, expense: 0 });
+    o.expense += Number(e.amount) || 0;
+  });
+  return Object.values(map).filter(o => o.count || o.expense).sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /* 哪些月份展开了「每日利润」 */
@@ -1866,8 +1876,8 @@ function renderMonthly() {
   const t = rows.reduce((a, o) => ({
     count: a.count + o.count, qty: a.qty + o.qty, amt: a.amt + o.amt,
     cost: a.cost + o.cost, profit: a.profit + o.profit, paid: a.paid + o.paid,
-    debt: a.debt + o.debt, inAmt: a.inAmt + o.inAmt
-  }), { count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, inAmt: 0 });
+    debt: a.debt + o.debt, inAmt: a.inAmt + o.inAmt, expense: a.expense + (o.expense || 0)
+  }), { count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, inAmt: 0, expense: 0 });
 
   const maxAbs = Math.max(1, ...rows.map(o => Math.abs(o.profit)));
 
@@ -1875,6 +1885,7 @@ function renderMonthly() {
     <thead><tr>
       <th>月份</th><th class="num">卖出笔数</th><th class="num">卖出个数</th>
       <th class="num">销售额</th><th class="num">成本</th><th class="num">毛利</th><th class="num">毛利率</th>
+      <th class="num">加油支出</th><th class="num">净利润</th>
       <th class="num">已收</th><th class="num">欠款</th><th class="num">当月进货</th><th>毛利占比</th>
     </tr></thead>
     <tbody>${rows.map(o => {
@@ -1882,7 +1893,8 @@ function renderMonthly() {
       const pct = Math.min(100, Math.round(Math.abs(o.profit) / maxAbs * 100));
       const days = dailyStats(o.month);
       const open = openMonths.has(o.month);
-      const avg = days.length ? o.profit / days.length : 0;
+      const saleDays = days.filter(d => d.count > 0).length;
+      const avg = saleDays ? o.profit / saleDays : 0;
       const dayRows = days.map(d => {
         const wd = "日一二三四五六"[new Date(d.date + "T00:00:00").getDay()];
         return `<tr>
@@ -1892,6 +1904,8 @@ function renderMonthly() {
           <td class="num">${money(d.amt)}</td>
           <td class="num">${money(d.cost)}</td>
           <td class="num" style="color:${d.profit >= 0 ? "#16a34a" : "#dc2626"};font-weight:600">${money(d.profit)}</td>
+          <td class="num">${d.expense ? `<span style="color:#dc2626">${money(d.expense)}</span>` : '<span class="muted">0</span>'}</td>
+          <td class="num" style="color:${d.profit - d.expense >= 0 ? "#16a34a" : "#dc2626"};font-weight:600">${money(d.profit - d.expense)}</td>
           <td class="num"><span class="paid-num">${money(d.paid)}</span></td>
           <td class="num">${d.debt > 0.0005 ? `<span class="debt-num">${money(d.debt)}</span>` : '<span class="muted">0</span>'}</td>
         </tr>`;
@@ -1904,20 +1918,22 @@ function renderMonthly() {
         <td class="num">${money(o.cost)}</td>
         <td class="num" style="color:${o.profit >= 0 ? "#16a34a" : "#dc2626"};font-weight:700">${money(o.profit)}</td>
         <td class="num">${rate === null ? "-" : rate.toFixed(1) + "%"}</td>
+        <td class="num">${o.expense ? `<span style="color:#dc2626">${money(o.expense)}</span>` : '<span class="muted">0</span>'}</td>
+        <td class="num" style="color:${o.profit - o.expense >= 0 ? "#16a34a" : "#dc2626"};font-weight:700">${money(o.profit - o.expense)}</td>
         <td class="num"><span class="paid-num">${money(o.paid)}</span></td>
         <td class="num">${o.debt > 0.0005 ? `<span class="debt-num">${money(o.debt)}</span>` : '<span class="muted">0</span>'}</td>
         <td class="num muted">${money(o.inAmt)}</td>
         <td><div class="bar-wrap"><div class="bar" style="width:${Math.max(2, pct)}%;${o.profit < 0 ? "background:#dc2626" : ""}"></div></div></td>
       </tr>
       <tr class="day-wrap" id="days-${esc(o.month)}" style="${open ? "" : "display:none"}">
-        <td colspan="11">
+        <td colspan="13">
           <div class="day-box">
             <div class="day-head">
               <span>${esc(o.month)} 每日利润</span>
-              <span class="sm">有卖出 ${days.length} 天 · 平均每天毛利 ${money(avg)}</span>
+              <span class="sm">有卖出 ${saleDays} 天 · 平均每天毛利 ${money(avg)} · 加油支出 ${money(o.expense || 0)}</span>
             </div>
             ${days.length ? `<table class="day-table">
-              <thead><tr><th>日期</th><th class="num">笔数</th><th class="num">卖出个数</th><th class="num">销售额</th><th class="num">成本</th><th class="num">毛利</th><th class="num">已收</th><th class="num">欠款</th></tr></thead>
+              <thead><tr><th>日期</th><th class="num">笔数</th><th class="num">卖出个数</th><th class="num">销售额</th><th class="num">成本</th><th class="num">毛利</th><th class="num">加油支出</th><th class="num">净利润</th><th class="num">已收</th><th class="num">欠款</th></tr></thead>
               <tbody>${dayRows}</tbody>
               <tfoot><tr>
                 <td>本月合计</td>
@@ -1926,6 +1942,8 @@ function renderMonthly() {
                 <td class="num">${money(o.amt)}</td>
                 <td class="num">${money(o.cost)}</td>
                 <td class="num" style="color:${o.profit >= 0 ? "#16a34a" : "#dc2626"}">${money(o.profit)}</td>
+                <td class="num">${money(o.expense || 0)}</td>
+                <td class="num" style="color:${o.profit - o.expense >= 0 ? "#16a34a" : "#dc2626"}">${money(o.profit - o.expense)}</td>
                 <td class="num">${money(o.paid)}</td>
                 <td class="num">${o.debt > 0.0005 ? money(o.debt) : "0"}</td>
               </tr></tfoot>
@@ -1940,12 +1958,14 @@ function renderMonthly() {
       <td class="num">${money(t.amt)}</td><td class="num">${money(t.cost)}</td>
       <td class="num" style="color:${t.profit >= 0 ? "#16a34a" : "#dc2626"}">${money(t.profit)}</td>
       <td class="num">${t.amt > 0 ? (t.profit / t.amt * 100).toFixed(1) + "%" : "-"}</td>
+      <td class="num">${money(t.expense)}</td>
+      <td class="num" style="color:${t.profit - t.expense >= 0 ? "#16a34a" : "#dc2626"}">${money(t.profit - t.expense)}</td>
       <td class="num">${money(t.paid)}</td>
       <td class="num">${t.debt > 0.0005 ? money(t.debt) : "0"}</td>
       <td class="num muted">${money(t.inAmt)}</td>
       <td></td>
     </tr></tfoot>`
-    : `<tbody><tr><td colspan="11"><div class="empty-tip">还没有卖出记录，卖货之后这里会按月统计利润</div></td></tr></tbody>`;
+    : `<tbody><tr><td colspan="13"><div class="empty-tip">还没有卖出记录，卖货之后这里会按月统计利润</div></td></tr></tbody>`;
 }
 
 /* ================= 加油支出（只记支出） ================= */
@@ -1968,7 +1988,10 @@ function renderExpenses() {
       <td>${esc(e.date || "-")}</td>
       <td class="num" style="color:#dc2626;font-weight:600">${money(e.amount)}</td>
       <td>${e.note ? esc(e.note) : '<span class="muted">-</span>'}</td>
-      <td><button class="btn btn-outline btn-sm" onclick="delExpense(${Number(e.id) || 0})">删除</button></td>
+      <td><div class="row-actions">
+        <button class="btn btn-outline btn-sm" onclick="openExpenseModal(${Number(e.id) || 0})">改</button>
+        <button class="btn btn-outline btn-sm" onclick="delExpense(${Number(e.id) || 0})">删除</button>
+      </div></td>
     </tr>`).join("")}</tbody>` : `<tbody><tr><td colspan="4"><div class="empty-tip">还没有记加油支出</div></td></tr></tbody>`;
   const pEl = document.getElementById("pager-expense");
   if (pEl) pEl.innerHTML = pagerHtml("expense", pg);
@@ -1987,6 +2010,23 @@ function delExpense(id) {
   if (!window.confirm("删除这笔加油支出？")) return;
   db.expenses = (db.expenses || []).filter(e => Number(e.id) !== Number(id));
   save(); renderAll();
+}
+
+function openExpenseModal(id) {
+  const e = (db.expenses || []).find(x => Number(x.id) === Number(id));
+  if (!e) return;
+  showModal("修改加油支出", `
+    <div class="form-row"><label>加油日期 *</label><input type="date" id="ed-date" value="${esc(e.date || "")}"></div>
+    <div class="form-row"><label>金额（¥）*</label><input type="number" id="ed-amount" min="0" step="0.001" inputmode="decimal" value="${Number(e.amount) || 0}"></div>
+    <div class="form-row"><label>备注</label><input id="ed-note" value="${esc(e.note || "")}" placeholder="如：加油站 / 车牌"></div>
+  `, () => {
+    const amount = numv("ed-amount");
+    if (!val("ed-date")) { alert("请选择加油日期"); return false; }
+    if (!(amount > 0)) { alert("请填写加油金额"); return false; }
+    e.date = val("ed-date"); e.amount = amount; e.note = val("ed-note");
+    save(); renderAll(); toast("已修改加油支出");
+    return true;
+  });
 }
 
 function renderAll() { renderRecords(); renderStock(); renderSales(); renderCustomers(); renderDash(); renderMonthly(); renderCustSales(); renderSync(); renderExpenses(); fillGlobalSearchOpts(); }
