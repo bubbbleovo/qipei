@@ -252,7 +252,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v43</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v44</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -3542,7 +3542,7 @@ function printSlip(recordId, saleId) {
   slipCtx.data = {
     shop: shop.name, shopPhone: shop.phone, no: no, date: s.date || today(),
     customer: s.customer || "", custPhone: c.phone || "",
-    lines: [{ product: r.product, note: r.note || "", qty: s.qty, price: s.price, amount: total }],
+    lines: [{ product: r.product, qty: s.qty, price: s.price, amount: total }],
     total: total
   };
 
@@ -3556,13 +3556,13 @@ function printSlip(recordId, saleId) {
     </div>
     <table class="slip-table">
       <thead><tr>
-        <th class="num" style="width:44px">序号</th><th>品名 / 规格</th>
+        <th class="num" style="width:44px">序号</th><th>商品</th>
         <th class="num" style="width:70px">数量</th><th class="num" style="width:92px">单价</th><th class="num" style="width:100px">金额</th>
       </tr></thead>
       <tbody>
         <tr>
           <td class="num">1</td>
-          <td>${esc(r.product)}${r.note ? `<div style="font-size:12px;color:#4b5563">${esc(r.note)}</div>` : ""}</td>
+          <td>${esc(r.product)}</td>
           <td class="num">${qtyText(s.qty)}</td>
           <td class="num">${money(s.price)}</td>
           <td class="num">${money(total)}</td>
@@ -3592,7 +3592,7 @@ function printOrderSlip(orderNo) {
   slipCtx.data = {
     shop: shop.name, shopPhone: shop.phone, no: orderNo, date: first.date || today(),
     customer: first.customer || "", custPhone: c.phone || "",
-    lines: lines.map(l => ({ product: l.product, note: l.note || "", qty: l.qty, price: l.price, amount: l.qty * l.price })),
+    lines: lines.map(l => ({ product: l.product, qty: l.qty, price: l.price, amount: l.qty * l.price })),
     total: total
   };
 
@@ -3606,13 +3606,13 @@ function printOrderSlip(orderNo) {
     </div>
     <table class="slip-table">
       <thead><tr>
-        <th class="num" style="width:44px">序号</th><th>品名 / 规格</th>
+        <th class="num" style="width:44px">序号</th><th>商品</th>
         <th class="num" style="width:70px">数量</th><th class="num" style="width:92px">单价</th><th class="num" style="width:100px">金额</th>
       </tr></thead>
       <tbody>
         ${lines.map((l, i) => `<tr>
           <td class="num">${i + 1}</td>
-          <td>${esc(l.product)}${l.note ? `<div style="font-size:12px;color:#4b5563">${esc(l.note)}</div>` : ""}</td>
+          <td>${esc(l.product)}</td>
           <td class="num">${qtyText(l.qty)}</td>
           <td class="num">${money(l.price)}</td>
           <td class="num">${money(l.qty * l.price)}</td>
@@ -3756,7 +3756,7 @@ function renderSlipImage(d) {
   const c0 = (xs[0] + xs[1]) / 2, c2 = (xs[2] + xs[3]) / 2, c3 = (xs[3] + xs[4]) / 2;
   const headY = tableTop + headH2 / 2;
   put("序号", c0, headY, F(14.5, 600), "#111827", "center");
-  put("品名 / 规格", xs[1] + 10, headY, F(14.5, 600));
+  put("商品", xs[1] + 10, headY, F(14.5, 600));
   put("数量", c2, headY, F(14.5, 600), "#111827", "center");
   put("单价", c3, headY, F(14.5, 600), "#111827", "center");
   put("金额", xs[5] - 10, headY, F(14.5, 600), "#111827", "right");
@@ -3764,8 +3764,7 @@ function renderSlipImage(d) {
   d.lines.forEach((l, i) => {
     const cy = tableTop + headH2 + i * rowH + rowH / 2;
     put(String(i + 1), c0, cy, F(14.5), "#111827", "center");
-    put(cutText(l.product, colName - 22, F(14.5, 600)), xs[1] + 9, l.note ? cy - 8 : cy, F(14.5, 600));
-    if (l.note) put(cutText(l.note, colName - 22, F(12.5)), xs[1] + 9, cy + 10, F(12.5), "#4b5563");
+    put(cutText(l.product, colName - 22, F(14.5, 600)), xs[1] + 9, cy, F(14.5, 600));
     put(qtyText(l.qty), c2, cy, F(14.5), "#111827", "center");
     put(money(l.price), xs[4] - 8, cy, F(14.5), "#111827", "right");
     put(money(l.amount), xs[5] - 10, cy, F(14.5), "#111827", "right");
