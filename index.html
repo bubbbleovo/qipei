@@ -252,7 +252,7 @@
 <div class="header">
   <div>
     <h1>🚚 嘉诺汽配 · 进销货记录</h1>
-    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v42</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
+    <div class="sub">卖多少记多少，库存自动算｜数据存本机，建议定期导出备份<span id="verTag" style="opacity:.55"> · v43</span> <span id="updTag" title="点一下检查有没有新版本" onclick="forceUpdate()" style="opacity:.7;cursor:pointer;text-decoration:underline">点此更新</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-outline" id="fsBtn" onclick="toggleFullscreen()" style="display:none">⛶ 全屏</button>
@@ -563,7 +563,11 @@ function normalize(d) {
       // paid = 实收金额。旧数据没有这个字段，视为已收全款
       const paid = (s.paid === undefined || s.paid === null || s.paid === "")
         ? total : Math.max(0, Math.min(Number(s.paid) || 0, total));
-      return { id: s.id, date: s.date || r.date || "", qty: q, price: p, customer: s.customer || "", paid: paid, order: s.order || "" };
+      const ns = { id: s.id, date: s.date || r.date || "", qty: q, price: p, customer: s.customer || "", paid: paid, order: s.order || "" };
+      if (Array.isArray(s.lots) && s.lots.length) {
+        ns.lots = s.lots.map(l => ({ r: l.r, qty: Number(l.qty) || 0, cost: Number(l.cost) || 0 }));
+      }
+      return ns;
     })
   }));
   out.customers = (d.customers || []).map(c => ({ id: c.id, name: c.name, phone: c.phone || "", note: c.note || "" }));
@@ -713,10 +717,35 @@ document.addEventListener("click", e => {
 }, true);
 
 /* ================= 计算 ================= */
-function soldQtyOf(r) { return (r.sales || []).reduce((s, x) => s + (Number(x.qty) || 0), 0); }
+/* 新格式：一笔卖货只挂一条明细，跨批次扣减放在 s.lots 里，批次库存按 lots 分摊 */
+function lotAllocOf(rid) {
+  let qty = 0, amt = 0;
+  db.records.forEach(rr => (rr.sales || []).forEach(s => {
+    if (!Array.isArray(s.lots) || !s.lots.length) return;
+    const p = Number(s.price) || 0;
+    s.lots.forEach(l => {
+      if (l.r === rid) { const q = Number(l.qty) || 0; qty += q; amt += q * p; }
+    });
+  }));
+  return { qty: qty, amt: amt };
+}
+function soldQtyOf(r) {
+  const legacy = (r.sales || []).reduce((a, s) => a + (Array.isArray(s.lots) && s.lots.length ? 0 : (Number(s.qty) || 0)), 0);
+  return legacy + lotAllocOf(r.id).qty;
+}
 function stockOf(r) { return (Number(r.qty) || 0) - soldQtyOf(r); }
-function soldAmtOf(r) { return (r.sales || []).reduce((s, x) => s + (Number(x.qty) || 0) * (Number(x.price) || 0), 0); }
+function soldAmtOf(r) {
+  const legacy = (r.sales || []).reduce((a, s) => a + (Array.isArray(s.lots) && s.lots.length ? 0 : (Number(s.qty) || 0) * (Number(s.price) || 0)), 0);
+  return legacy + lotAllocOf(r.id).amt;
+}
 function profitOf(r) { return soldAmtOf(r) - soldQtyOf(r) * (Number(r.cost) || 0); }
+/* 一条卖货明细的实际成本：跨批次按各批进价加权；老数据按挂靠批次进价 */
+function saleCostAmt(s, r) {
+  if (Array.isArray(s.lots) && s.lots.length) {
+    return Math.round(s.lots.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.cost) || 0), 0) * 1000) / 1000;
+  }
+  return (Number(s.qty) || 0) * (Number(r.cost) || 0);
+}
 
 /* ---- 多商品开单 ---- */
 // 单号：JN + 日期 + 3 位流水，例如 JN20261108-003
@@ -756,11 +785,11 @@ function orderSales(orderNo) {
   out.sort((a, b) => (Number(a.s.id) || 0) - (Number(b.s.id) || 0));
   return out;
 }
-// 同一张单里同商品同价的合并成一行（跨批次时打印更好看）
+// 同一张单里同商品同价的合并成一行（老单据跨批次拆开时也自动合起来）
 function orderLines(orderNo) {
   const map = {};
   orderSales(orderNo).forEach(x => {
-    const key = x.r.product + "\u0001" + (Number(x.s.price) || 0) + "\u0001" + (x.r.note || "");
+    const key = x.r.product + "\u0001" + (Number(x.s.price) || 0);
     if (!map[key]) map[key] = { product: x.r.product, note: x.r.note || "", price: Number(x.s.price) || 0, qty: 0 };
     map[key].qty += Number(x.s.qty) || 0;
   });
@@ -809,9 +838,9 @@ function monthlyStats() {
       const m = String(s.date || r.date || "").slice(0, 7);
       if (!m) return;
       const o = ensure(m);
-      const q = Number(s.qty) || 0, p = Number(s.price) || 0;
-      o.count += 1; o.qty += q; o.amt += q * p; o.cost += q * c;
-      o.profit += q * (p - c); o.paid += salePaid(s); o.debt += saleDebt(s);
+      const q = Number(s.qty) || 0, p = Number(s.price) || 0, ca = saleCostAmt(s, r);
+      o.count += 1; o.qty += q; o.amt += q * p; o.cost += ca;
+      o.profit += q * p - ca; o.paid += salePaid(s); o.debt += saleDebt(s);
     });
     const mi = String(r.date || "").slice(0, 7);
     if (mi) { const oi = ensure(mi); oi.inQty += Number(r.qty) || 0; oi.inAmt += (Number(r.qty) || 0) * c; }
@@ -832,9 +861,9 @@ function dailyStats(month) {
       const d = String(s.date || r.date || "");
       if (!d || d.slice(0, 7) !== month) return;
       const o = map[d] || (map[d] = { date: d, count: 0, qty: 0, amt: 0, cost: 0, profit: 0, paid: 0, debt: 0, expense: 0 });
-      const q = Number(s.qty) || 0, p = Number(s.price) || 0;
-      o.count += 1; o.qty += q; o.amt += q * p; o.cost += q * c;
-      o.profit += q * (p - c); o.paid += salePaid(s); o.debt += saleDebt(s);
+      const q = Number(s.qty) || 0, p = Number(s.price) || 0, ca = saleCostAmt(s, r);
+      o.count += 1; o.qty += q; o.amt += q * p; o.cost += ca;
+      o.profit += q * p - ca; o.paid += salePaid(s); o.debt += saleDebt(s);
     });
   });
   (db.expenses || []).forEach(e => {
@@ -897,7 +926,7 @@ function customerStats() {
     o.count += 1;
     o.qty += Number(s.qty) || 0;
     o.amt += (Number(s.qty) || 0) * (Number(s.price) || 0);
-    o.profit += (Number(s.qty) || 0) * ((Number(s.price) || 0) - (Number(r.cost) || 0));
+    o.profit += (Number(s.qty) || 0) * (Number(s.price) || 0) - saleCostAmt(s, r);
     if (s.date && s.date > o.last) o.last = s.date;
   }));
   db.customers.forEach(c => { if (c.name) ensure(c.name); });
@@ -955,7 +984,7 @@ const SALES_LIMIT = 200;
 function allSaleRows() {
   const out = [];
   db.records.forEach(r => (r.sales || []).forEach(s => {
-    const qty = Number(s.qty) || 0, price = Number(s.price) || 0, cost = Number(r.cost) || 0;
+    const qty = Number(s.qty) || 0, price = Number(s.price) || 0, costAmt = saleCostAmt(s, r);
     out.push({
       rid: r.id, sid: s.id, order: s.order || "",
       date: s.date || r.date || "",
@@ -965,8 +994,8 @@ function allSaleRows() {
       total: Math.round(qty * price * 1000) / 1000,
       paid: salePaid(s),
       debt: saleDebt(s),
-      costAmt: Math.round(qty * cost * 1000) / 1000,
-      profit: Math.round((qty * price - qty * cost) * 1000) / 1000
+      costAmt: costAmt,
+      profit: Math.round((qty * price - costAmt) * 1000) / 1000
     });
   }));
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.sid - a.sid));
@@ -1342,15 +1371,14 @@ function renderRecords() {
 
   document.getElementById("recordsTable").innerHTML = list.length ? `
     <thead><tr>
-      <th>进货日期</th><th>商品</th><th>进货商家</th><th class="num">进价</th>
+      <th>商品</th><th>进货商家</th><th class="num">进价</th>
       <th class="num">进货数</th><th class="num">已卖</th><th class="num">在库</th>
-      <th>卖出明细（客户 / 售价）</th><th class="num">毛利</th><th>操作</th>
+      <th>卖出明细（客户 / 售价）</th><th class="num">毛利</th><th>进货日期</th><th>操作</th>
     </tr></thead>
     <tbody>
     ${pg.rows.map(r => {
       const sq = soldQtyOf(r), st = stockOf(r), pf = profitOf(r);
       return `<tr>
-        <td>${esc(r.date)}</td>
         <td><b>${esc(r.product)}</b>${r.note ? `<div class="hint" style="margin-top:2px">${esc(r.note)}</div>` : ""}</td>
         <td>${esc(r.supplier || "-")}</td>
         <td class="num">${money(r.cost)}</td>
@@ -1359,6 +1387,7 @@ function renderRecords() {
         <td class="num" style="font-weight:700;color:${st > 0 ? "#1e3a5f" : "#9ca3af"}">${qtyText(st)}</td>
         <td>${salesCell(r)}</td>
         <td class="num" style="color:${pf >= 0 ? "#16a34a" : "#dc2626"};font-weight:600">${sq ? money(pf) : "-"}</td>
+        <td>${esc(r.date)}</td>
         <td><div class="row-actions">
           <button class="btn btn-outline btn-sm" onclick="openRecordModal(${r.id})">改</button>
           <button class="btn btn-danger btn-sm" onclick="delRecord(${r.id})">删</button>
@@ -1710,7 +1739,7 @@ function renderCustSales() {
   const amt = rows.reduce((a, x) => a + x.amount, 0);
   const paid = rows.reduce((a, x) => a + x.paid, 0);
   const debt = Math.round((amt - paid) * 1000) / 1000;
-  const profit = rows.reduce((a, x) => a + (Number(x.s.qty) || 0) * ((Number(x.s.price) || 0) - (Number(x.r.cost) || 0)), 0);
+  const profit = rows.reduce((a, x) => a + (Number(x.s.qty) || 0) * (Number(x.s.price) || 0) - saleCostAmt(x.s, x.r), 0);
   const sumEl = document.getElementById("custSalesSum");
   if (sumEl) sumEl.innerHTML = `<div class="sum-bar">
     <span>${filtered ? "筛选出" : "共"} <b>${rows.length}</b> 笔 / <b>${qtyText(qty)}</b> 个</span>
@@ -2825,7 +2854,9 @@ function openEditSaleModal(recordId, saleId) {
   const s = (r.sales || []).find(x => x.id === saleId);
   if (!s) return;
   const others = (r.sales || []).filter(x => x.id !== saleId).reduce((a, x) => a + (Number(x.qty) || 0), 0);
-  const maxQty = Math.max(0, (Number(r.qty) || 0) - others);
+  const hasLots = Array.isArray(s.lots) && s.lots.length > 0;
+  const maxQty = hasLots ? Math.max(0, (Number(s.qty) || 0) + stockOfProduct(r.product))
+    : Math.max(0, (Number(r.qty) || 0) - others);
   const ordSales = s.order ? orderSales(s.order) : [];
   // 原来就是全款的，改数量/售价时实收自动跟着变；原来就有欠款的，保留用户填的实收
   const paidTouched = Math.abs(salePaid(s) - (Number(s.qty) || 0) * (Number(s.price) || 0)) > 0.0005;
@@ -2866,6 +2897,26 @@ function openEditSaleModal(recordId, saleId) {
     const raw = String(document.getElementById("e-paid").value || "").trim();
     const paid = raw === "" ? total : Math.max(0, Math.min(numv("e-paid"), total));
 
+    if (hasLots) {
+      // 按原涉及的批次顺序重新分配数量，保持各批次进价与库存口径
+      const slots = s.lots.map(l => {
+        const lr = db.records.find(x => x.id === l.r);
+        return { r: l.r, cost: Number(l.cost) || 0,
+          avail: Math.max(0, (Number(l.qty) || 0) + (lr ? stockOf(lr) : 0)) };
+      });
+      let left = Math.round(q * 1000) / 1000;
+      const nl = [];
+      slots.forEach(b => {
+        if (left <= 1e-9) return;
+        const u = Math.min(left, b.avail);
+        if (u > 1e-9) {
+          nl.push({ r: b.r, qty: Math.round(u * 1000) / 1000, cost: b.cost });
+          left = Math.round((left - u) * 1000) / 1000;
+        }
+      });
+      if (left > 1e-9 && nl.length) nl[0].qty = Math.round((nl[0].qty + left) * 1000) / 1000;
+      if (nl.length) s.lots = nl;
+    }
     s.qty = q; s.price = p; s.customer = cust;
     s.date = val("e-date") || s.date || today();
     s.paid = paid;
@@ -3214,17 +3265,23 @@ function createBulkOrder(picks, cust, date, paidEl) {
   const created = [];
   picks.forEach(pk => {
     let need = pk.qty;
+    const alloc = [];
     stockBatchesOf(pk.product).forEach(r => {
       if (need <= 1e-9) return;
       const av = stockOf(r);
       if (av <= 1e-9) return;
       const use = Math.min(need, av);
-      need -= use;
-      const s = { id: nextId(), date: date, qty: use, price: pk.price, customer: cust, paid: 0, order: orderNo };
-      r.sales = r.sales || [];
-      r.sales.push(s);
-      created.push({ r: r, s: s });
+      need = Math.round((need - use) * 1000) / 1000;
+      alloc.push({ r: r.id, qty: Math.round(use * 1000) / 1000, cost: Number(r.cost) || 0 });
     });
+    if (!alloc.length) return;
+    // 同一个商品只写一条卖出明细，挂在第一批；跨批次扣减记在 lots 里，库存/成本仍按批次精确分摊
+    const main = db.records.find(x => x.id === alloc[0].r);
+    const qty = Math.round(alloc.reduce((a, l) => a + l.qty, 0) * 1000) / 1000;
+    const s = { id: nextId(), date: date, qty: qty, price: pk.price, customer: cust, paid: 0, order: orderNo, lots: alloc };
+    main.sales = main.sales || [];
+    main.sales.push(s);
+    created.push({ r: main, s: s });
   });
 
   // 实收金额按金额比例分摊到每笔明细，这样每笔的「欠款」都对得上
